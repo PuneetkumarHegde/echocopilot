@@ -588,7 +588,7 @@ export async function POST(req: NextRequest) {
     // 0A. Instant Zero-Latency Structured Comparison Interceptor (Section 4 Standard)
     if (intentResult.intent === 'COMPARISON') {
       const isKnown = isKnownComparison(conceptA || '', conceptB || '', cleanQuery, conceptC);
-      if (shouldInterceptDeterministic || (isKnown && !provider)) {
+      if (shouldInterceptDeterministic || isKnown) {
         const compAns = generateStructuredComparison(conceptA || 'Concept A', conceptB || 'Concept B', cleanQuery, conceptC);
         const validated = validateTechnicalAnswer(cleanQuery, compAns, 'COMPARISON', intentResult.extractedConcepts);
         if (stream) {
@@ -610,7 +610,7 @@ export async function POST(req: NextRequest) {
         : cleanQuery;
 
       const isKnownTech = hasDeterministicTechnicalAnswer(targetQuery);
-      if (shouldInterceptDeterministic || (isKnownTech && !provider)) {
+      if (shouldInterceptDeterministic || isKnownTech) {
         const techAns = generateTechnicalAnswer(targetQuery);
         if (techAns) {
           const validated = validateTechnicalAnswer(cleanQuery, techAns, intentResult.intent);

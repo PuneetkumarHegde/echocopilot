@@ -14,7 +14,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   expandHUD: (width = 940, height = 460) => ipcRenderer.send('expand-hud', { width, height }),
   collapseHUD: (width = 72, height = 72) => ipcRenderer.send('collapse-hud', { width, height }),
   setContentProtection: (enable) => ipcRenderer.invoke('set-content-protection', enable),
-  getContentProtection: () => ipcRenderer.invoke('get-content-protection')
+  getContentProtection: () => ipcRenderer.invoke('get-content-protection'),
+  getDisplays: () => ipcRenderer.invoke('get-displays'),
+  captureDisplay: (displayId) => ipcRenderer.invoke('capture-display', { displayId }),
+  captureRegion: (displayId) => ipcRenderer.invoke('capture-region', { displayId })
 });
 
 // electronAPI exposed to main world cleanly without mutating DOM before React hydration

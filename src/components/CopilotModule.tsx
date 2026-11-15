@@ -5,7 +5,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   AnswerMode, CopilotAnswer, TranscriptTurn, SessionRecord, 
   AudioSourceMode, AnswerTriggerPolicy, AudioPipelineStatus,
-  AudioInputDevice
+  AudioInputDevice, ScreenCaptureDisplay, ScreenCaptureItem,
+  ScreenTaskState, ExtractedScreenQuestion
 } from '@/lib/types';
 import { saveSession, getUserProfile, getAllProjects, getActiveContext } from '@/lib/storage';
 import { UserProfile, ProjectRecord } from '@/lib/profileTypes';
@@ -32,12 +33,26 @@ import { FormattedMarkdown } from '@/components/FormattedMarkdown';
 import { startPcmStreamRecorder, PcmStreamRecorder } from '@/lib/wavRecorder';
 import { recordPipelineDiagnostic } from '@/lib/audioPipelineHelper';
 import { parseStreamingAnswer } from '@/lib/aiFallback';
+import {
+  combineScreenCaptures,
+  classifyScreenQuestionType,
+  detectProgrammingLanguage,
+  deriveShortTitle,
+  detectClipping,
+  detectVisualDependency
+} from '@/lib/screenQuestionExtractor';
 import { FloatingCopilotOverlay } from './FloatingCopilotOverlay';
+import {
+  ScreenCapturePanel,
+  BrowserRegionCropModal,
+  BrowserCropFrame
+} from './ScreenCapturePanel';
 import { 
   Mic, MicOff, Play, Square, Pause, Sparkles, Clock, 
   Copy, Check, AlertCircle, RefreshCw, Save, Code2, ShieldAlert,
   Laptop, MessageSquare, HelpCircle, Zap, Volume2, Info,
-  Headphones, Layers, ShieldCheck, Activity, ArrowRight, ExternalLink
+  Headphones, Layers, ShieldCheck, Activity, ArrowRight, ExternalLink,
+  Monitor
 } from 'lucide-react';
 
 interface CopilotModuleProps {
@@ -188,6 +203,27 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
   const speechFragmentTimerRef = useRef<NodeJS.Timeout | null>(null);
   const contextTrackerRef = useRef<ConversationContextTracker>(new ConversationContextTracker(5));
 
+  // Read Screen Isolated State & Refs (Additive, never disrupts audio/Ask)
+  const [screenTask, setScreenTask] = useState<ScreenTaskState | null>(null);
+  const [screenDisplays, setScreenDisplays] = useState<ScreenCaptureDisplay[]>([]);
+  const [selectedDisplayId, setSelectedDisplayId] = useState<string>('');
+  const [browserCropFrame, setBrowserCropFrame] = useState<BrowserCropFrame | null>(null);
+  const screenTaskRef = useRef<ScreenTaskState | null>(null);
+  const screenAbortControllerRef = useRef<AbortController | null>(null);
+  const screenGenerateBusyRef = useRef<boolean>(false);
+  const generationCounterRef = useRef<number>(0);
+  const activeGenerationTokenRef = useRef<number>(0);
+  const isLoadingAnswerRef = useRef<boolean>(false);
+
+  // Release in-memory capture buffers on unmount
+  useEffect(() => {
+    return () => {
+      if (screenAbortControllerRef.current) {
+        try { screenAbortControllerRef.current.abort(); } catch {}
+      }
+    };
+  }, []);
+
   // Synchronize Refs
   const speechLangRef = useRef(speechLang);
   useEffect(() => { speechLangRef.current = speechLang; }, [speechLang]);
@@ -198,6 +234,22 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
   useEffect(() => { isPausedRef.current = isPaused; }, [isPaused]);
   useEffect(() => { activeSpeakerRef.current = activeSpeaker; }, [activeSpeaker]);
   useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
+  useEffect(() => { isLoadingAnswerRef.current = isLoadingAnswer; }, [isLoadingAnswer]);
+  useEffect(() => { screenTaskRef.current = screenTask; }, [screenTask]);
+
+  // Enumerate displays once on mount when running inside Electron (no automatic capture!)
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+    if (api?.getDisplays) {
+      api.getDisplays().then((displays: ScreenCaptureDisplay[]) => {
+        if (Array.isArray(displays) && displays.length > 0) {
+          setScreenDisplays(displays);
+          const primary = displays.find((d) => d.isPrimary) || displays[0];
+          setSelectedDisplayId((prev) => prev || primary.id);
+        }
+      }).catch(() => {});
+    }
+  }, []);
 
   // Handle external initial prompt from Question Bank
   useEffect(() => {
@@ -1153,7 +1205,7 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
         }
       } catch {}
 
-      // Start buffer timeout: if user pauses for 2500ms, finalize turn without calling Ollama or guessing subjects
+      // Start buffer timeout: if user pauses for 1200ms, finalize turn without calling Ollama or guessing subjects
       if (speechFragmentTimerRef.current) {
         clearTimeout(speechFragmentTimerRef.current);
       }
@@ -1174,7 +1226,7 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
         if (buffered && buffered.length >= 2) {
           finalizeUtteranceAndAnswer(buffered, bufferedRaw, source, speaker, extendingTurnId, classification, normResult, false /* allowTrigger */);
         }
-      }, 2500);
+      }, 1200);
 
       return;
     }
@@ -1964,6 +2016,865 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
     setShowMeetGuide(false);
   };
 
+  // -------------------------------------------------------------
+  // 12. Read Screen Feature (Manual Region Selection + Multi-Capture + Explicit Generate)
+  // -------------------------------------------------------------
+  const createEmptyScreenTask = (isPanelOpen = true): ScreenTaskState => ({
+    taskId: `scr_${Date.now()}`,
+    version: 1,
+    isPanelOpen,
+    status: 'idle',
+    captures: [],
+    shortTitle: 'Read Screen',
+    selectedQuestion: '',
+    questionType: 'technical_interview',
+    rawExtractedText: '',
+    candidates: [],
+    requiresSelection: false,
+    warnings: [],
+    conflicts: [],
+    followUps: [],
+    answer: null,
+    queuedAnswer: null,
+    streamingText: '',
+    metrics: {},
+    error: null
+  });
+
+  const getLocalInferenceConfig = () => {
+    let provider: 'ollama' | 'groq' | 'openai' | 'builtin' = 'ollama';
+    let apiKey = '';
+    let model = 'qwen2.5:3b';
+    let ollamaUrl = 'http://localhost:11434';
+    let temperature = 0.2;
+    let maxTokens = 280;
+    let interviewLanguage = 'Java';
+
+    if (typeof window !== 'undefined') {
+      provider = (localStorage.getItem('echocopilot_ai_provider') as any) || 'ollama';
+      apiKey = localStorage.getItem('echocopilot_api_key') || '';
+      model = localStorage.getItem('echocopilot_ai_model') || 'qwen2.5:3b';
+      ollamaUrl = localStorage.getItem('echocopilot_ollama_url') || 'http://localhost:11434';
+      const savedTemp = localStorage.getItem('echocopilot_temperature');
+      if (savedTemp !== null) {
+        const parsed = parseFloat(savedTemp);
+        if (!isNaN(parsed)) temperature = parsed;
+      }
+      const savedTokens = localStorage.getItem('echocopilot_max_tokens');
+      if (savedTokens !== null) {
+        const parsed = parseInt(savedTokens, 10);
+        if (!isNaN(parsed)) maxTokens = parsed;
+      }
+      interviewLanguage = localStorage.getItem('echocopilot_interview_language') || 'Java';
+    }
+
+    return { provider, apiKey, model, ollamaUrl, temperature, maxTokens, interviewLanguage };
+  };
+
+  // Toggle collapsible Read Screen panel beside Ask (never auto-captures or auto-generates)
+  const handleReadScreen = () => {
+    setScreenTask((prev) => {
+      if (!prev) return createEmptyScreenTask(true);
+      return { ...prev, isPanelOpen: !prev.isPanelOpen };
+    });
+  };
+
+  // Run single-capture OCR off the UI thread; never triggers answer generation
+  const runBackgroundOcrForCapture = async (
+    captureId: string,
+    captureVersion: number,
+    imageBase64: string,
+    width: number,
+    height: number
+  ): Promise<Partial<ScreenCaptureItem> | null> => {
+    const cfg = getLocalInferenceConfig();
+    try {
+      const resp = await fetch('/api/screen-extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64,
+          width,
+          height,
+          ollamaUrl: cfg.ollamaUrl,
+          model: cfg.model,
+          defaultLanguage: cfg.interviewLanguage,
+          singleCaptureOnly: true
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.success) {
+        const errMsg = data?.error || 'OCR failed';
+        setScreenTask((prev) => {
+          if (!prev) return prev;
+          const idx = prev.captures.findIndex((c) => c.id === captureId && c.captureVersion === captureVersion);
+          if (idx === -1) return prev; // Stale or removed capture
+          const nextCaps = [...prev.captures];
+          nextCaps[idx] = { ...nextCaps[idx], ocrStatus: 'error', ocrError: errMsg };
+          return { ...prev, captures: nextCaps };
+        });
+        return { ocrStatus: 'error', ocrError: errMsg };
+      }
+
+      const updateFields: Partial<ScreenCaptureItem> = {
+        ocrStatus: 'ready',
+        extractedText: data.rawText || '',
+        lines: Array.isArray(data.lines) ? data.lines : [],
+        ocrEngine: data.ocrEngine,
+        extractionTimeMs: data.extractionTimeMs,
+        ocrError: undefined
+      };
+
+      setScreenTask((prev) => {
+        if (!prev) return prev;
+        const idx = prev.captures.findIndex((c) => c.id === captureId && c.captureVersion === captureVersion);
+        if (idx === -1) return prev; // Ignore stale OCR if capture was replaced or removed
+        const nextCaps = [...prev.captures];
+        nextCaps[idx] = { ...nextCaps[idx], ...updateFields };
+        const stillExtracting = nextCaps.some((c) => c.ocrStatus === 'extracting');
+        const nextStatus =
+          prev.status === 'generating'
+            ? 'generating'
+            : stillExtracting
+              ? 'extracting'
+              : prev.answer
+                ? 'ready'
+                : 'ready_to_generate';
+        return {
+          ...prev,
+          status: nextStatus,
+          captures: nextCaps,
+          modelName: data.modelCapabilities?.model,
+          modelSupportsVision: data.modelCapabilities?.supportsVision,
+          extractionMethod: data.ocrEngine
+        };
+      });
+
+      return updateFields;
+    } catch (err: any) {
+      const errMsg = err?.message || 'OCR request failed';
+      setScreenTask((prev) => {
+        if (!prev) return prev;
+        const idx = prev.captures.findIndex((c) => c.id === captureId && c.captureVersion === captureVersion);
+        if (idx === -1) return prev;
+        const nextCaps = [...prev.captures];
+        nextCaps[idx] = { ...nextCaps[idx], ocrStatus: 'error', ocrError: errMsg };
+        return { ...prev, captures: nextCaps };
+      });
+      return { ocrStatus: 'error', ocrError: errMsg };
+    }
+  };
+
+  const commitCroppedCapture = (
+    imageBase64: string,
+    width: number,
+    height: number,
+    replaceIndex?: number,
+    region?: { x: number; y: number; width: number; height: number },
+    displayId?: string,
+    captureTimeMs?: number
+  ) => {
+    const newItemId = `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    let committedVersion = 1;
+
+    setScreenTask((prev) => {
+      const base = prev || createEmptyScreenTask(true);
+      const nextCaptures = [...base.captures];
+
+      if (typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < nextCaptures.length) {
+        committedVersion = nextCaptures[replaceIndex].captureVersion + 1;
+        nextCaptures[replaceIndex] = {
+          id: newItemId,
+          captureVersion: committedVersion,
+          imageBase64,
+          mimeType: 'image/png',
+          width,
+          height,
+          region,
+          displayId,
+          captureTimeMs,
+          ocrStatus: 'extracting',
+          extractedText: '',
+          createdAt: Date.now()
+        };
+      } else {
+        nextCaptures.push({
+          id: newItemId,
+          captureVersion: 1,
+          imageBase64,
+          mimeType: 'image/png',
+          width,
+          height,
+          region,
+          displayId,
+          captureTimeMs,
+          ocrStatus: 'extracting',
+          extractedText: '',
+          createdAt: Date.now()
+        });
+      }
+
+      return {
+        ...base,
+        version: base.version + 1,
+        isPanelOpen: true,
+        status: base.status === 'generating' ? 'generating' : 'capture_added',
+        captures: nextCaptures,
+        shortTitle: base.answer?.screenShortTitle || `${nextCaptures.length} Capture${nextCaptures.length > 1 ? 's' : ''}`,
+        candidates: [],
+        requiresSelection: false,
+        warnings: [],
+        conflicts: [],
+        error: null
+      };
+    });
+
+    // Trigger non-blocking OCR off UI thread without generating any answer
+    void runBackgroundOcrForCapture(newItemId, committedVersion, imageBase64, width, height);
+  };
+
+  const handleCaptureScreenArea = async (replaceIndex?: number) => {
+    const prevStatus = screenTaskRef.current?.status || 'idle';
+    setScreenTask((prev) => ({
+      ...(prev || createEmptyScreenTask(true)),
+      isPanelOpen: true,
+      status: 'selecting_area',
+      error: null
+    }));
+
+    try {
+      const api = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+      if (api?.getDisplays) {
+        try {
+          const latestDisplays = await api.getDisplays();
+          if (Array.isArray(latestDisplays) && latestDisplays.length > 0) {
+            setScreenDisplays(latestDisplays);
+          }
+        } catch {}
+      }
+
+      if (api?.captureRegion) {
+        const res = await api.captureRegion(selectedDisplayId || undefined);
+        if (res?.cancelled) {
+          setScreenTask((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: prev.captures.length > 0 ? (prev.answer ? 'ready' : 'ready_to_generate') : 'idle'
+                }
+              : prev
+          );
+          return;
+        }
+        if (!res?.success || !res.imageBase64) {
+          setScreenTask((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'error',
+                  error: res?.error || 'Region selection capture failed.'
+                }
+              : prev
+          );
+          return;
+        }
+        commitCroppedCapture(
+          res.imageBase64,
+          res.width,
+          res.height,
+          replaceIndex,
+          res.region,
+          res.displayId,
+          res.captureTimeMs
+        );
+        return;
+      }
+
+      // Browser fallback: grab 1 single frame via getDisplayMedia and show in-HUD region cropper
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+        setScreenTask((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'error',
+                error: 'Screen capture API is unavailable in this environment.'
+              }
+            : prev
+        );
+        return;
+      }
+
+      let stream: MediaStream | null = null;
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { cursor: 'never' } as any,
+          audio: false
+        });
+        const track = stream.getVideoTracks()[0];
+        if (!track) throw new Error('No video track captured.');
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.muted = true;
+        await new Promise<void>((resolve, reject) => {
+          video.onloadedmetadata = () => {
+            video.play().then(() => resolve()).catch(reject);
+          };
+          video.onerror = () => reject(new Error('Failed to read display frame.'));
+        });
+        const vw = video.videoWidth || 1920;
+        const vh = video.videoHeight || 1080;
+        const canvas = document.createElement('canvas');
+        canvas.width = vw;
+        canvas.height = vh;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable.');
+        ctx.drawImage(video, 0, 0, vw, vh);
+        const dataUrl = canvas.toDataURL('image/png');
+        video.srcObject = null;
+        setBrowserCropFrame({ dataUrl, width: vw, height: vh, replaceIndex });
+      } finally {
+        if (stream) {
+          stream.getTracks().forEach((t) => {
+            try { t.stop(); } catch {}
+          });
+        }
+      }
+    } catch (err: any) {
+      setScreenTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: prev.captures.length > 0 ? prevStatus : 'error',
+              error: err?.name === 'NotAllowedError'
+                ? 'Screen capture permission denied or cancelled.'
+                : err?.message || 'Screen region capture failed.'
+            }
+          : prev
+      );
+    }
+  };
+
+  const handleRemoveScreenCapture = (captureId: string) => {
+    setScreenTask((prev) => {
+      if (!prev) return prev;
+      const nextCaps = prev.captures.filter((c) => c.id !== captureId);
+      return {
+        ...prev,
+        version: prev.version + 1,
+        captures: nextCaps,
+        candidates: [],
+        requiresSelection: false,
+        warnings: [],
+        conflicts: [],
+        status: nextCaps.length === 0 ? 'idle' : prev.status === 'generating' ? 'generating' : 'ready_to_generate',
+        shortTitle: nextCaps.length === 0 ? 'Read Screen' : `${nextCaps.length} Capture${nextCaps.length > 1 ? 's' : ''}`
+      };
+    });
+  };
+
+  const handleReorderScreenCapture = (captureId: string, direction: 'left' | 'right') => {
+    setScreenTask((prev) => {
+      if (!prev) return prev;
+      const idx = prev.captures.findIndex((c) => c.id === captureId);
+      if (idx === -1) return prev;
+      const swapIdx = direction === 'left' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= prev.captures.length) return prev;
+      const nextCaps = [...prev.captures];
+      const temp = nextCaps[idx];
+      nextCaps[idx] = nextCaps[swapIdx];
+      nextCaps[swapIdx] = temp;
+      return {
+        ...prev,
+        version: prev.version + 1,
+        captures: nextCaps,
+        candidates: [],
+        requiresSelection: false
+      };
+    });
+  };
+
+  const handleClearScreenCaptures = () => {
+    if (screenAbortControllerRef.current) {
+      try { screenAbortControllerRef.current.abort(); } catch {}
+      screenAbortControllerRef.current = null;
+    }
+    activeGenerationTokenRef.current = ++generationCounterRef.current;
+    screenGenerateBusyRef.current = false;
+    setBrowserCropFrame(null);
+    setScreenTask((prev) =>
+      prev
+        ? {
+            ...createEmptyScreenTask(prev.isPanelOpen),
+            answer: prev.answer || null
+          }
+        : null
+    );
+  };
+
+  const dispatchScreenAnswerStream = async (params: {
+    taskId: string;
+    taskVersion: number;
+    genToken: number;
+    questionText: string;
+    shortTitle: string;
+    questionType: ScreenTaskState['questionType'];
+    programmingLanguage?: string;
+    images?: string[];
+    followUpPrompt?: string;
+    followUpHistory?: ScreenTaskState['followUps'];
+    previousAnswerSummary?: string;
+    isClipped?: boolean;
+    clippingReason?: string;
+    hasVisualDependency?: boolean;
+    visualDependencyReason?: string;
+    conflicts?: string[];
+    starterCodePresent?: boolean;
+    captureCount?: number;
+    captureTimeMs?: number;
+    extractionTimeMs?: number;
+  }) => {
+    if (screenAbortControllerRef.current) {
+      try { screenAbortControllerRef.current.abort(); } catch {}
+    }
+
+    const controller = new AbortController();
+    screenAbortControllerRef.current = controller;
+    screenGenerateBusyRef.current = true;
+    const cfg = getLocalInferenceConfig();
+
+    setScreenTask((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'generating',
+            shortTitle: params.shortTitle,
+            selectedQuestion: params.questionText,
+            questionType: params.questionType,
+            programmingLanguage: params.programmingLanguage,
+            streamingText: '',
+            error: null
+          }
+        : prev
+    );
+
+    try {
+      const resp = await fetch('/api/screen-answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          taskId: params.taskId,
+          taskVersion: params.taskVersion,
+          questionText: params.questionText,
+          shortTitle: params.shortTitle,
+          questionType: params.questionType,
+          programmingLanguage: params.programmingLanguage,
+          images: params.images,
+          followUpPrompt: params.followUpPrompt,
+          followUpHistory: params.followUpHistory,
+          previousAnswerSummary: params.previousAnswerSummary,
+          isClipped: params.isClipped,
+          clippingReason: params.clippingReason,
+          hasVisualDependency: params.hasVisualDependency,
+          visualDependencyReason: params.visualDependencyReason,
+          conflicts: params.conflicts,
+          starterCodePresent: params.starterCodePresent,
+          captureCount: params.captureCount,
+          provider: cfg.provider,
+          model: cfg.model,
+          ollamaUrl: cfg.ollamaUrl,
+          apiKey: cfg.apiKey,
+          temperature: cfg.temperature,
+          maxTokens: cfg.maxTokens,
+          stream: true,
+          captureTimeMs: params.captureTimeMs,
+          extractionTimeMs: params.extractionTimeMs
+        }),
+        signal: controller.signal
+      });
+
+      if (!resp.ok || !resp.body) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${resp.status} from screen-answer API`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let finalAnswer: CopilotAnswer | null = null;
+      let latestMetrics = {
+        captureTimeMs: params.captureTimeMs,
+        extractionTimeMs: params.extractionTimeMs
+      };
+
+      while (true) {
+        if (activeGenerationTokenRef.current !== params.genToken) {
+          try { await reader.cancel(); } catch {}
+          return;
+        }
+
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+
+        for (const ev of events) {
+          let eventType = '';
+          let dataStr = '';
+          for (const line of ev.split('\n')) {
+            if (line.startsWith('event:')) eventType = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataStr = line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+
+          try {
+            const payload = JSON.parse(dataStr);
+            if (activeGenerationTokenRef.current !== params.genToken) continue;
+
+            if (eventType === 'first_token') {
+              latestMetrics = { ...latestMetrics, firstTokenMs: payload.timeToFirstTokenMs } as any;
+              setScreenTask((prev) =>
+                prev ? { ...prev, metrics: { ...prev.metrics, firstTokenMs: payload.timeToFirstTokenMs } } : prev
+              );
+            } else if (eventType === 'chunk') {
+              setScreenTask((prev) => (prev ? { ...prev, streamingText: payload.accumulated || '' } : prev));
+            } else if (eventType === 'done' || eventType === 'error') {
+              if (payload.answer) finalAnswer = payload.answer;
+              if (payload.metrics) latestMetrics = { ...latestMetrics, ...payload.metrics };
+            }
+          } catch {}
+        }
+      }
+
+      if (activeGenerationTokenRef.current !== params.genToken) {
+        return;
+      }
+
+      if (finalAnswer) {
+        const taggedAnswer: CopilotAnswer = {
+          ...finalAnswer,
+          source: 'screen',
+          screenTaskId: params.taskId,
+          screenTaskVersion: params.taskVersion,
+          screenShortTitle: params.shortTitle,
+          screenQuestionType: params.questionType,
+          screenMetrics: latestMetrics
+        };
+
+        // Keep existing captures in collection so user can add/replace/follow-up afterwards
+        if (isLoadingAnswerRef.current) {
+          setScreenTask((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'queued',
+                  queuedAnswer: taggedAnswer,
+                  streamingText: '',
+                  metrics: latestMetrics
+                }
+              : prev
+          );
+        } else {
+          setAnswers((prev) => [taggedAnswer, ...prev]);
+          setScreenTask((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'ready',
+                  answer: taggedAnswer,
+                  queuedAnswer: null,
+                  streamingText: '',
+                  metrics: latestMetrics
+                }
+              : prev
+          );
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || activeGenerationTokenRef.current !== params.genToken) {
+        return;
+      }
+      setScreenTask((prev) =>
+        prev ? { ...prev, status: 'error', error: err?.message || 'Screen generation failed', streamingText: '' } : prev
+      );
+    } finally {
+      if (screenAbortControllerRef.current === controller) {
+        screenAbortControllerRef.current = null;
+      }
+      if (activeGenerationTokenRef.current === params.genToken) {
+        screenGenerateBusyRef.current = false;
+      }
+    }
+  };
+
+  // Explicit Generate click: freezes immutable snapshot of captures in explicit 1 -> 2 -> 3 order
+  const handleGenerateScreenAnswer = async (customInstruction?: string) => {
+    const cur = screenTaskRef.current;
+    if (!cur || cur.captures.length === 0 || screenGenerateBusyRef.current) {
+      return;
+    }
+
+    const trimmedInstruction = (customInstruction || '').trim();
+    screenGenerateBusyRef.current = true;
+    const genToken = ++generationCounterRef.current;
+    activeGenerationTokenRef.current = genToken;
+
+    const cfg = getLocalInferenceConfig();
+    const snapshotCaptures = cur.captures.map((c) => ({ ...c }));
+    const snapVersion = cur.version + 1;
+
+    setScreenTask((prev) =>
+      prev ? { ...prev, version: snapVersion, status: 'extracting', error: null } : prev
+    );
+
+    // Ensure every capture in the fixed snapshot has OCR completed (unless vision model takes images directly)
+    const completedEntries: ScreenCaptureItem[] = [];
+    let totalCaptureMs = 0;
+    let totalExtractMs = 0;
+
+    for (const cap of snapshotCaptures) {
+      totalCaptureMs += cap.captureTimeMs || 0;
+      if (cap.ocrStatus === 'ready') {
+        totalExtractMs += cap.extractionTimeMs || 0;
+        completedEntries.push(cap);
+      } else {
+        const res = await runBackgroundOcrForCapture(cap.id, cap.captureVersion, cap.imageBase64, cap.width, cap.height);
+        if (activeGenerationTokenRef.current !== genToken) {
+          return;
+        }
+        totalExtractMs += res?.extractionTimeMs || 0;
+        completedEntries.push({
+          ...cap,
+          ocrStatus: res?.ocrStatus || cap.ocrStatus,
+          extractedText: res?.extractedText ?? cap.extractedText,
+          lines: res?.lines ?? cap.lines,
+          ocrEngine: res?.ocrEngine ?? cap.ocrEngine
+        });
+      }
+    }
+
+    if (activeGenerationTokenRef.current !== genToken) {
+      return;
+    }
+
+    const usesVisionImages = completedEntries.some((c) => c.ocrEngine === 'ollama_vision');
+    const combined = combineScreenCaptures(
+      completedEntries.map((c) => ({
+        id: c.id,
+        extractedText: c.extractedText,
+        lines: c.lines,
+        width: c.width,
+        height: c.height
+      })),
+      cfg.interviewLanguage
+    );
+
+    if (!usesVisionImages && !combined.combinedText.trim() && !trimmedInstruction) {
+      const firstOcrErr = completedEntries.find((c) => c.ocrError)?.ocrError;
+      screenGenerateBusyRef.current = false;
+      setScreenTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'error',
+              error:
+                firstOcrErr ||
+                'Could not read text from capture(s). Click Inspect/Edit or try capturing closer to the question.'
+            }
+          : prev
+      );
+      return;
+    }
+
+    const resolvedLanguage = trimmedInstruction
+      ? detectProgrammingLanguage(trimmedInstruction, combined.programmingLanguage || cfg.interviewLanguage)
+      : combined.programmingLanguage;
+    const resolvedQuestionType =
+      resolvedLanguage && resolvedLanguage !== combined.programmingLanguage
+        ? 'coding'
+        : combined.questionType;
+
+    if (!usesVisionImages && combined.requiresSelection && combined.candidates.length >= 2) {
+      screenGenerateBusyRef.current = false;
+      setScreenTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'selecting',
+              shortTitle: `${combined.candidates.length} independent questions`,
+              rawExtractedText: combined.combinedText,
+              candidates: combined.candidates,
+              requiresSelection: true,
+              warnings: combined.warnings,
+              conflicts: combined.conflicts
+            }
+          : prev
+      );
+      return;
+    }
+
+    setScreenTask((prev) =>
+      prev
+        ? {
+            ...prev,
+            rawExtractedText: combined.combinedText,
+            warnings: combined.warnings,
+            conflicts: combined.conflicts
+          }
+        : prev
+    );
+
+    await dispatchScreenAnswerStream({
+      taskId: cur.taskId,
+      taskVersion: snapVersion,
+      genToken,
+      questionText: combined.combinedText || trimmedInstruction,
+      shortTitle: combined.shortTitle,
+      questionType: resolvedQuestionType,
+      programmingLanguage: resolvedLanguage,
+      images: usesVisionImages ? completedEntries.map((c) => c.imageBase64) : undefined,
+      followUpPrompt: trimmedInstruction || undefined,
+      isClipped: combined.isClipped,
+      hasVisualDependency: combined.hasVisualDependency,
+      conflicts: combined.conflicts,
+      starterCodePresent: combined.starterCodePresent,
+      captureCount: completedEntries.length,
+      captureTimeMs: totalCaptureMs,
+      extractionTimeMs: totalExtractMs
+    });
+  };
+
+  const handleSelectScreenQuestion = async (cand: ExtractedScreenQuestion) => {
+    const cur = screenTaskRef.current;
+    if (!cur || screenGenerateBusyRef.current) return;
+    const genToken = ++generationCounterRef.current;
+    activeGenerationTokenRef.current = genToken;
+    const warnings: string[] = [];
+    if (cand.isClipped && cand.clippingReason) warnings.push(cand.clippingReason);
+    if (cand.hasVisualDependency && cand.visualDependencyReason) warnings.push(cand.visualDependencyReason);
+
+    setScreenTask((prev) => (prev ? { ...prev, requiresSelection: false, warnings } : prev));
+    await dispatchScreenAnswerStream({
+      taskId: cur.taskId,
+      taskVersion: cur.version + 1,
+      genToken,
+      questionText: cand.fullText,
+      shortTitle: cand.shortTitle,
+      questionType: cand.questionType,
+      programmingLanguage: cand.programmingLanguage,
+      isClipped: cand.isClipped,
+      clippingReason: cand.clippingReason,
+      hasVisualDependency: cand.hasVisualDependency,
+      visualDependencyReason: cand.visualDependencyReason
+    });
+  };
+
+  const handleAnswerAllScreenQuestions = async () => {
+    const cur = screenTaskRef.current;
+    if (!cur || cur.candidates.length === 0 || screenGenerateBusyRef.current) return;
+    const genToken = ++generationCounterRef.current;
+    activeGenerationTokenRef.current = genToken;
+    const combined = cur.candidates
+      .map((c, idx) => `Question ${idx + 1} (${c.shortTitle}):\n${c.fullText}`)
+      .join('\n\n---\n\n');
+
+    setScreenTask((prev) => (prev ? { ...prev, requiresSelection: false } : prev));
+    await dispatchScreenAnswerStream({
+      taskId: cur.taskId,
+      taskVersion: cur.version + 1,
+      genToken,
+      questionText: combined,
+      shortTitle: `${cur.candidates.length} Selected Questions`,
+      questionType: 'technical_interview',
+      followUpPrompt: 'Explicitly answer all numbered questions above separately in order.'
+    });
+  };
+
+  const handleUpdateScreenQuestionText = async (editedText: string) => {
+    const clean = editedText.trim();
+    if (!clean || screenGenerateBusyRef.current) return;
+    const cur = screenTaskRef.current;
+    const cfg = getLocalInferenceConfig();
+    const qType = classifyScreenQuestionType(clean);
+    const lang = qType === 'coding' ? detectProgrammingLanguage(clean, cfg.interviewLanguage) : undefined;
+    const shortTitle = deriveShortTitle(clean, qType);
+    const clip = detectClipping(clean, qType, 95);
+    const visual = detectVisualDependency(clean);
+    const genToken = ++generationCounterRef.current;
+    activeGenerationTokenRef.current = genToken;
+
+    await dispatchScreenAnswerStream({
+      taskId: cur?.taskId || `scr_${Date.now()}`,
+      taskVersion: (cur?.version || 0) + 1,
+      genToken,
+      questionText: clean,
+      shortTitle,
+      questionType: qType,
+      programmingLanguage: lang,
+      isClipped: clip.isClipped,
+      clippingReason: clip.reason,
+      hasVisualDependency: visual.hasVisualDependency,
+      visualDependencyReason: visual.reason
+    });
+  };
+
+  const handleScreenFollowUp = async (followUpPrompt: string) => {
+    const cur = screenTaskRef.current;
+    const cleanFollowUp = followUpPrompt.trim();
+    if (!cur || !cur.selectedQuestion || !cleanFollowUp || screenGenerateBusyRef.current) return;
+
+    const genToken = ++generationCounterRef.current;
+    activeGenerationTokenRef.current = genToken;
+    const cfg = getLocalInferenceConfig();
+    const explicitLang = detectProgrammingLanguage(cleanFollowUp, cur.programmingLanguage || cfg.interviewLanguage);
+    const nextFollowUps = [
+      ...cur.followUps,
+      { id: `sfu_${Date.now()}`, prompt: cleanFollowUp, timestamp: Date.now() }
+    ];
+
+    setScreenTask((prev) =>
+      prev
+        ? { ...prev, version: prev.version + 1, programmingLanguage: explicitLang, followUps: nextFollowUps }
+        : prev
+    );
+
+    await dispatchScreenAnswerStream({
+      taskId: cur.taskId,
+      taskVersion: cur.version + 1,
+      genToken,
+      questionText: cur.selectedQuestion,
+      shortTitle: cur.shortTitle,
+      questionType: cur.questionType,
+      programmingLanguage: explicitLang,
+      followUpPrompt: cleanFollowUp,
+      followUpHistory: nextFollowUps,
+      previousAnswerSummary: cur.answer?.directAnswer || cur.answer?.summary || ''
+    });
+  };
+
+  const handleCancelScreenRead = () => {
+    activeGenerationTokenRef.current = ++generationCounterRef.current;
+    if (screenAbortControllerRef.current) {
+      try { screenAbortControllerRef.current.abort(); } catch {}
+      screenAbortControllerRef.current = null;
+    }
+    screenGenerateBusyRef.current = false;
+    setScreenTask((prev) =>
+      prev ? { ...prev, status: prev.captures.length > 0 ? 'ready_to_generate' : 'cancelled', streamingText: '' } : null
+    );
+  };
+
+  const handleOpenQueuedScreenAnswer = () => {
+    const cur = screenTaskRef.current;
+    if (!cur?.queuedAnswer) return;
+    const queued = cur.queuedAnswer;
+    setAnswers((prev) => [queued, ...prev]);
+    setScreenTask((prev) =>
+      prev ? { ...prev, status: 'ready', answer: queued, queuedAnswer: null } : null
+    );
+  };
+
   if (floatingOnly) {
     return (
       <div 
@@ -2020,7 +2931,44 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
           errorMessage={errorMessage}
           onDismissError={() => setErrorMessage(null)}
           onForceFinishQuestion={handleForceFinishQuestion}
+          screenTask={screenTask}
+          screenDisplays={screenDisplays}
+          selectedDisplayId={selectedDisplayId}
+          onSelectDisplay={setSelectedDisplayId}
+          onReadScreen={handleReadScreen}
+          onCaptureScreenArea={handleCaptureScreenArea}
+          onRemoveScreenCapture={handleRemoveScreenCapture}
+          onReorderScreenCapture={handleReorderScreenCapture}
+          onClearScreenCaptures={handleClearScreenCaptures}
+          onGenerateScreenAnswer={handleGenerateScreenAnswer}
+          onCancelScreenRead={handleCancelScreenRead}
+          onSelectScreenQuestion={handleSelectScreenQuestion}
+          onAnswerAllScreenQuestions={handleAnswerAllScreenQuestions}
+          onUpdateScreenQuestionText={handleUpdateScreenQuestionText}
+          onScreenFollowUp={handleScreenFollowUp}
+          onOpenQueuedScreenAnswer={handleOpenQueuedScreenAnswer}
         />
+        {browserCropFrame && (
+          <BrowserRegionCropModal
+            frame={browserCropFrame}
+            onComplete={(b64, w, h) => {
+              const repIdx = browserCropFrame.replaceIndex;
+              setBrowserCropFrame(null);
+              commitCroppedCapture(b64, w, h, repIdx);
+            }}
+            onCancel={() => {
+              setBrowserCropFrame(null);
+              setScreenTask((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: prev.captures.length > 0 ? (prev.answer ? 'ready' : 'ready_to_generate') : 'idle'
+                    }
+                  : prev
+              );
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -2578,6 +3526,22 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
             >
               Ask
             </button>
+            <button
+              type="button"
+              onClick={handleReadScreen}
+              className={`px-3 py-2 rounded-xl border font-bold text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                screenTask?.isPanelOpen || (screenTask && screenTask.captures.length > 0)
+                  ? 'bg-indigo-500/30 border-indigo-400 text-indigo-100'
+                  : 'bg-indigo-500/20 hover:bg-indigo-500/30 border-indigo-400/40 text-indigo-200'
+              }`}
+              title="Open Read Screen capture area workflow"
+            >
+              <Monitor className="w-3.5 h-3.5 text-indigo-300" />
+              <span>
+                Read Screen
+                {screenTask && screenTask.captures.length > 0 ? ` (${screenTask.captures.length})` : ''}
+              </span>
+            </button>
             {isSessionActive && (
               <button
                 type="button"
@@ -2606,6 +3570,29 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
 
           {/* Answers Scroll Area */}
           <div className="flex-1 overflow-y-auto py-3 space-y-4 pr-1">
+            {/* Compact Read Screen Capture Collection Strip (only shown when open) */}
+            {screenTask && screenTask.isPanelOpen && (
+              <ScreenCapturePanel
+                screenTask={screenTask}
+                compact={false}
+                screenDisplays={screenDisplays}
+                selectedDisplayId={selectedDisplayId}
+                onSelectDisplay={setSelectedDisplayId}
+                onCaptureArea={handleCaptureScreenArea}
+                onRemoveCapture={handleRemoveScreenCapture}
+                onReorderCapture={handleReorderScreenCapture}
+                onClearCaptures={handleClearScreenCaptures}
+                onGenerateAnswer={handleGenerateScreenAnswer}
+                onCancelGeneration={handleCancelScreenRead}
+                onSelectScreenQuestion={handleSelectScreenQuestion}
+                onAnswerAllScreenQuestions={handleAnswerAllScreenQuestions}
+                onUpdateCombinedText={handleUpdateScreenQuestionText}
+                onScreenFollowUp={handleScreenFollowUp}
+                onOpenQueuedAnswer={handleOpenQueuedScreenAnswer}
+                onClosePanel={handleReadScreen}
+              />
+            )}
+
             {isLoadingAnswer && (
               <div className="p-4 rounded-xl bg-zinc-950 border border-emerald-500/40 flex items-center gap-3 text-xs text-emerald-300 animate-pulse">
                 <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
@@ -2613,7 +3600,26 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
               </div>
             )}
 
-            {answers.length === 0 ? (
+            {!isLoadingAnswer && screenTask && screenTask.status === 'generating' && (
+              <div className="p-4 rounded-xl bg-zinc-950 border border-indigo-500/40 space-y-2 text-xs text-indigo-200">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 text-[9px] uppercase">Screen</span>
+                    <span>Solving {screenTask.shortTitle}...</span>
+                  </span>
+                  {screenTask.metrics?.firstTokenMs !== undefined && (
+                    <span className="font-mono text-[10px] text-emerald-300">⚡ {screenTask.metrics.firstTokenMs}ms TTFT</span>
+                  )}
+                </div>
+                {screenTask.streamingText && (
+                  <div className="text-zinc-100 leading-relaxed whitespace-pre-wrap">
+                    <FormattedMarkdown content={screenTask.streamingText} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {answers.length === 0 && (!screenTask || screenTask.status !== 'generating') ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-6 text-zinc-500 space-y-3">
                 <Sparkles className="w-8 h-8 text-zinc-700" />
                 <p className="text-xs">
@@ -2626,10 +3632,22 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
                   
                   {/* Question Header */}
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                      {ans.mode} Copilot
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {ans.source === 'screen' ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+                          Screen {ans.screenQuestionType ? `• ${ans.screenQuestionType}` : ''}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                          {ans.mode} Copilot
+                        </span>
+                      )}
+                      {ans.screenShortTitle && (
+                        <span className="text-[11px] font-semibold text-indigo-200">{ans.screenShortTitle}</span>
+                      )}
+                    </div>
                     <span className="text-[10px] text-zinc-500 font-mono">
+                      {ans.screenMetrics?.totalTimeMs ? `${ans.screenMetrics.totalTimeMs}ms • ` : ''}
                       {new Date(ans.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
@@ -2811,7 +3829,44 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
         errorMessage={errorMessage}
         onDismissError={() => setErrorMessage(null)}
         onForceFinishQuestion={handleForceFinishQuestion}
+        screenTask={screenTask}
+        screenDisplays={screenDisplays}
+        selectedDisplayId={selectedDisplayId}
+        onSelectDisplay={setSelectedDisplayId}
+        onReadScreen={handleReadScreen}
+        onCaptureScreenArea={handleCaptureScreenArea}
+        onRemoveScreenCapture={handleRemoveScreenCapture}
+        onReorderScreenCapture={handleReorderScreenCapture}
+        onClearScreenCaptures={handleClearScreenCaptures}
+        onGenerateScreenAnswer={handleGenerateScreenAnswer}
+        onCancelScreenRead={handleCancelScreenRead}
+        onSelectScreenQuestion={handleSelectScreenQuestion}
+        onAnswerAllScreenQuestions={handleAnswerAllScreenQuestions}
+        onUpdateScreenQuestionText={handleUpdateScreenQuestionText}
+        onScreenFollowUp={handleScreenFollowUp}
+        onOpenQueuedScreenAnswer={handleOpenQueuedScreenAnswer}
       />
+      {browserCropFrame && (
+        <BrowserRegionCropModal
+          frame={browserCropFrame}
+          onComplete={(b64, w, h) => {
+            const repIdx = browserCropFrame.replaceIndex;
+            setBrowserCropFrame(null);
+            commitCroppedCapture(b64, w, h, repIdx);
+          }}
+          onCancel={() => {
+            setBrowserCropFrame(null);
+            setScreenTask((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: prev.captures.length > 0 ? (prev.answer ? 'ready' : 'ready_to_generate') : 'idle'
+                  }
+                : prev
+            );
+          }}
+        />
+      )}
     </div>
   );
 };

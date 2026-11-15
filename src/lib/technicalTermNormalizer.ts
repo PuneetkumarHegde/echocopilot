@@ -230,6 +230,10 @@ const TECHNICAL_VOCABULARY: TechnicalTermDefinition[] = [
   { canonical: 'laplace transform', domain: 'mathematics', coOccursWith: ['s-domain', 'differential equation'], isMultiword: true },
   { canonical: "euler's formula", domain: 'mathematics', aliases: ['eulers formula'], isMultiword: true },
 
+  // Multiword Java / OOP Terms
+  { canonical: 'method overloading', domain: 'java', aliases: ['method overload', 'method over loading'], coOccursWith: ['java', 'method', 'signature', 'compile time', 'polymorphism', 'method overriding', 'overriding'], isMultiword: true },
+  { canonical: 'method overriding', domain: 'java', aliases: ['method override', 'method over riding'], coOccursWith: ['java', 'method', 'runtime', 'inheritance', 'polymorphism', 'method overloading', 'overloading'], isMultiword: true },
+
   // Single-word Terms
   { canonical: 'thread', domain: 'os', aliases: ['threads', 'throat', 'threat', 'tread'], coOccursWith: ['process', 'processes', 'concurrency', 'multithreading', 'lock', 'mutex', 'semaphore', 'cpu', 'deadlock', 'operating system', 'os'] },
   { canonical: 'process', domain: 'os', aliases: ['processes'], coOccursWith: ['thread', 'threads', 'memory', 'cpu', 'operating system', 'os', 'ipc', 'deadlock'] },
@@ -238,6 +242,8 @@ const TECHNICAL_VOCABULARY: TechnicalTermDefinition[] = [
   { canonical: 'deadlock', domain: 'os', coOccursWith: ['thread', 'process', 'lock', 'mutex', 'resource'] },
   { canonical: 'mutex', domain: 'os', aliases: ['mewtex'], coOccursWith: ['lock', 'semaphore', 'thread', 'critical section'] },
   { canonical: 'semaphore', domain: 'os', aliases: ['semaphor'], coOccursWith: ['mutex', 'thread', 'process', 'signal'] },
+  { canonical: 'overloading', domain: 'java', aliases: ['overload', 'overloaded', 'over loading'], coOccursWith: ['java', 'method', 'signature', 'compile time', 'polymorphism', 'overriding', 'method overloading'] },
+  { canonical: 'overriding', domain: 'java', aliases: ['override', 'overridden', 'over riding'], coOccursWith: ['java', 'method', 'runtime', 'inheritance', 'polymorphism', 'overloading', 'method overriding'] },
   { canonical: 'inheritance', domain: 'java', coOccursWith: ['polymorphism', 'encapsulation', 'class', 'oop', 'java'] },
   { canonical: 'polymorphism', domain: 'java', coOccursWith: ['inheritance', 'overloading', 'overriding', 'interface', 'oop', 'java'] },
   { canonical: 'encapsulation', domain: 'java', coOccursWith: ['inheritance', 'polymorphism', 'oop', 'java'] },
@@ -276,7 +282,7 @@ const SINGLE_WORD_TERMS = TECHNICAL_VOCABULARY.filter(t => !t.isMultiword);
 
 // Domain keywords used to detect subject context
 const DOMAIN_KEYWORDS: Record<TechDomain, string[]> = {
-  java: ['java', 'jvm', 'jre', 'jdk', 'exception', 'exceptions', 'exception handling', 'handling', 'throw', 'throws', 'catch', 'try', 'spring', 'runtimeexception', 'nullpointerexception', 'byte code', 'bytecode', 'class', 'interface', 'overload', 'override', 'garbage collection'],
+  java: ['java', 'jvm', 'jre', 'jdk', 'exception', 'exceptions', 'exception handling', 'handling', 'throw', 'throws', 'catch', 'try', 'spring', 'runtimeexception', 'nullpointerexception', 'byte code', 'bytecode', 'class', 'interface', 'overload', 'overloading', 'overloaded', 'override', 'overriding', 'overridden', 'method overloading', 'method overriding', 'polymorphism', 'garbage collection'],
   os: ['os', 'operating system', 'operating systems', 'process', 'processes', 'thread', 'threads', 'concurrency', 'multithreading', 'multiprocessing', 'cpu', 'memory', 'mutex', 'semaphore', 'deadlock', 'scheduling', 'kernel', 'context switch', 'paging', 'virtual memory', 'ipc'],
   javascript: ['javascript', 'js', 'typescript', 'ts', 'node', 'nodejs', 'react', 'frontend', 'browser', 'dom', 'v8', 'event loop', 'closure', 'prototype', 'npm', 'promise', 'async', 'await', 'hoisting'],
   sql: ['sql', 'database', 'databases', 'rdbms', 'table', 'tables', 'postgres', 'postgresql', 'mysql', 'query', 'indexing', 'index', 'b-tree', 'transaction', 'acid', 'relational', 'nosql', 'sharding', 'foreign key', 'primary key', 'normalization', 'normal form', '1nf', '2nf', '3nf'],
@@ -871,7 +877,7 @@ export function normalizeTechnicalTerms(
         }
       }
 
-      if (isExplicitAlias || phonSim >= 0.85 || (strSim >= 0.70 && phonSim >= 0.60)) {
+      if (isExplicitAlias || (phonSim >= 0.85 && strSim >= 0.40) || (strSim >= 0.70 && phonSim >= 0.60)) {
         // Calculate contextual relevance
         let contextRelevance = 0;
         const lowerNormalized = normalized.toLowerCase();

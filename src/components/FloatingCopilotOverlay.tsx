@@ -5,7 +5,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   AnswerMode, CopilotAnswer, TranscriptTurn, 
   AudioSourceMode, AnswerTriggerPolicy, AudioPipelineStatus,
-  AudioInputDevice
+  AudioInputDevice, ScreenTaskState, ScreenCaptureDisplay,
+  ExtractedScreenQuestion
 } from '@/lib/types';
 import { 
   Mic, Headphones, Settings, Minus, X, 
@@ -13,10 +14,11 @@ import {
   Key, Cpu, Eye, EyeOff, Sliders, Globe, Code, 
   AlertCircle, CheckCircle2, MessageSquare,
   Shield, ShieldCheck, ShieldAlert, ShieldOff,
-  Zap
+  Zap, Monitor
 } from 'lucide-react';
 import { normalizeTechnicalSpeech } from '@/lib/speechNormalizer';
 import { FormattedMarkdown } from '@/components/FormattedMarkdown';
+import { ScreenCapturePanel } from '@/components/ScreenCapturePanel';
 
 export type { AudioSourceMode };
 
@@ -62,6 +64,23 @@ export interface FloatingCopilotOverlayProps {
   errorMessage?: string | null;
   onDismissError?: () => void;
   onForceFinishQuestion?: () => void;
+  // Read Screen Props (strictly additive)
+  screenTask?: ScreenTaskState | null;
+  screenDisplays?: ScreenCaptureDisplay[];
+  selectedDisplayId?: string;
+  onSelectDisplay?: (displayId: string) => void;
+  onReadScreen?: () => void;
+  onCaptureScreenArea?: (replaceIndex?: number) => void;
+  onRemoveScreenCapture?: (captureId: string) => void;
+  onReorderScreenCapture?: (captureId: string, direction: 'left' | 'right') => void;
+  onClearScreenCaptures?: () => void;
+  onGenerateScreenAnswer?: (customInstruction?: string) => void;
+  onCancelScreenRead?: () => void;
+  onSelectScreenQuestion?: (candidate: ExtractedScreenQuestion) => void;
+  onAnswerAllScreenQuestions?: () => void;
+  onUpdateScreenQuestionText?: (editedText: string) => void;
+  onScreenFollowUp?: (followUpPrompt: string) => void;
+  onOpenQueuedScreenAnswer?: () => void;
 }
 
 export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
@@ -100,7 +119,23 @@ export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
   onSpeechLangChange,
   errorMessage,
   onDismissError,
-  onForceFinishQuestion
+  onForceFinishQuestion,
+  screenTask,
+  screenDisplays = [],
+  selectedDisplayId,
+  onSelectDisplay,
+  onReadScreen,
+  onCaptureScreenArea,
+  onRemoveScreenCapture,
+  onReorderScreenCapture,
+  onClearScreenCaptures,
+  onGenerateScreenAnswer,
+  onCancelScreenRead,
+  onSelectScreenQuestion,
+  onAnswerAllScreenQuestions,
+  onUpdateScreenQuestionText,
+  onScreenFollowUp,
+  onOpenQueuedScreenAnswer
 }) => {
   // -------------------------------------------------------------
   // 1. Initial State: Start as collapsed circular icon on startup (Option 1)
@@ -819,6 +854,27 @@ export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
             >
               Ask
             </button>
+
+            {/* Read Screen Button (immediately beside Ask) */}
+            {onReadScreen && (
+              <button
+                type="button"
+                onClick={onReadScreen}
+                style={{ WebkitAppRegion: 'no-drag', pointerEvents: 'auto' } as any}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors cursor-pointer ${
+                  screenTask?.isPanelOpen || (screenTask && screenTask.captures.length > 0)
+                    ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/50'
+                    : 'bg-zinc-900/40 text-zinc-300 border-white/10 hover:text-indigo-200 hover:border-indigo-400/40'
+                }`}
+                title="Open Read Screen capture area workflow"
+              >
+                <Monitor className="w-3 h-3 text-indigo-300" />
+                <span>
+                  Read Screen
+                  {screenTask && screenTask.captures.length > 0 ? ` (${screenTask.captures.length})` : ''}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Draggable spacer between center and right */}
@@ -921,6 +977,31 @@ export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
               <Send className="w-3 h-3" />
             </button>
           </form>
+        )}
+
+        {/* Compact Collapsible Read Screen Section (Region Selection + Multi-Capture + Explicit Generate) */}
+        {screenTask && screenTask.isPanelOpen && onCaptureScreenArea && onGenerateScreenAnswer && (
+          <div className="max-h-[245px] overflow-y-auto shrink-0">
+            <ScreenCapturePanel
+              screenTask={screenTask}
+              compact={true}
+              screenDisplays={screenDisplays}
+              selectedDisplayId={selectedDisplayId}
+              onSelectDisplay={onSelectDisplay}
+              onCaptureArea={onCaptureScreenArea}
+              onRemoveCapture={(id) => onRemoveScreenCapture && onRemoveScreenCapture(id)}
+              onReorderCapture={(id, dir) => onReorderScreenCapture && onReorderScreenCapture(id, dir)}
+              onClearCaptures={() => onClearScreenCaptures && onClearScreenCaptures()}
+              onGenerateAnswer={onGenerateScreenAnswer}
+              onCancelGeneration={() => onCancelScreenRead && onCancelScreenRead()}
+              onSelectScreenQuestion={(cand) => onSelectScreenQuestion && onSelectScreenQuestion(cand)}
+              onAnswerAllScreenQuestions={() => onAnswerAllScreenQuestions && onAnswerAllScreenQuestions()}
+              onUpdateCombinedText={(txt) => onUpdateScreenQuestionText && onUpdateScreenQuestionText(txt)}
+              onScreenFollowUp={(q) => onScreenFollowUp && onScreenFollowUp(q)}
+              onOpenQueuedAnswer={() => onOpenQueuedScreenAnswer && onOpenQueuedScreenAnswer()}
+              onClosePanel={onReadScreen}
+            />
+          </div>
         )}
 
         {/* Error Notification */}
@@ -1167,8 +1248,38 @@ export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
                 </div>
               )}
 
+              {/* Real-time Screen Streaming Answer (only shown directly when audio stream is NOT active) */}
+              {!isLoadingAnswer && screenTask && screenTask.status === 'generating' && (
+                <div className="space-y-2 py-2 animate-in fade-in duration-100 border-b border-indigo-500/25 pb-3 mb-2">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="flex items-center gap-1.5 text-indigo-300 font-semibold" style={textShadowStyle}>
+                      <span className="px-1.5 py-0.2 rounded bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-bold text-[9px] uppercase">
+                        Screen
+                      </span>
+                      <span>Generating answer for {screenTask.shortTitle}...</span>
+                    </span>
+                    {screenTask.metrics?.firstTokenMs !== undefined && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono text-[9px] font-bold">
+                        ⚡ {screenTask.metrics.firstTokenMs}ms to first token
+                      </span>
+                    )}
+                  </div>
+                  {screenTask.streamingText ? (
+                    <div className={`text-zinc-100 leading-relaxed font-sans whitespace-pre-wrap ${fontSize === 'large' ? 'text-sm' : 'text-xs'}`} style={textShadowStyle}>
+                      <FormattedMarkdown content={screenTask.streamingText} />
+                      <span className="inline-block w-1.5 h-3.5 bg-indigo-400 animate-pulse ml-0.5 rounded-sm align-middle" />
+                    </div>
+                  ) : (
+                    <div className="py-2 text-indigo-300/80 text-xs flex items-center gap-2 animate-pulse" style={textShadowStyle}>
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                      <span>Solving extracted screen question...</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* No Answer Yet State */}
-              {answers.length === 0 && !isLoadingAnswer && (
+              {answers.length === 0 && !isLoadingAnswer && (!screenTask || screenTask.status !== 'generating') && (
                 <div className="h-full flex flex-col items-center justify-center text-center text-zinc-400 text-xs py-8" style={textShadowStyle}>
                   <p className="font-medium text-zinc-300">Awaiting interview question</p>
                   <p className="text-[11px] text-zinc-400 mt-1 max-w-[260px]">
@@ -1180,16 +1291,30 @@ export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
               {/* Structured Answers Feed (Scroll down to review full conversation history) */}
               {answers.length > 0 && answers.map((answer, index) => (
                 <div key={answer.id || index} className={`space-y-2.5 ${index > 0 ? 'pt-3 mt-3 border-t border-white/10' : ''}`}>
-                  {/* Question Title & Timestamp */}
+                  {/* Question Title, Source Badge & Timestamp */}
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-[11px] font-semibold text-cyan-300/90 leading-tight" style={textShadowStyle}>
-                      Q: {answer.question}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {answer.source === 'screen' && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-bold text-[9px] uppercase shrink-0">
+                          Screen
+                        </span>
+                      )}
+                      <div className="text-[11px] font-semibold text-cyan-300/90 leading-tight truncate" style={textShadowStyle}>
+                        Q: {answer.screenShortTitle ? `${answer.screenShortTitle} — ${answer.question}` : answer.question}
+                      </div>
                     </div>
-                    {answer.timestamp && (
-                      <span className="text-zinc-400 font-mono text-[9px] shrink-0" style={textShadowStyle}>
-                        {new Date(answer.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {answer.source === 'screen' && answer.screenMetrics?.totalTimeMs !== undefined && (
+                        <span className="text-[9px] font-mono text-indigo-300/80" style={textShadowStyle}>
+                          {answer.screenMetrics.totalTimeMs}ms
+                        </span>
+                      )}
+                      {answer.timestamp && (
+                        <span className="text-zinc-400 font-mono text-[9px] shrink-0" style={textShadowStyle}>
+                          {new Date(answer.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* 1. Immediate Direct Speakable Answer (Candidate speaks this immediately) */}

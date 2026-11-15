@@ -42,6 +42,12 @@ export interface CopilotAnswer {
   id: string;
   question: string;
   mode: AnswerMode;
+  source?: 'audio' | 'manual' | 'screen';
+  screenTaskId?: string;
+  screenTaskVersion?: number;
+  screenShortTitle?: string;
+  screenQuestionType?: ScreenQuestionType;
+  screenMetrics?: ScreenLatencyMetrics;
   directAnswer?: string;
   summary: string;
   spokenScript?: string;
@@ -68,6 +74,125 @@ export interface CopilotAnswer {
   isIncomplete?: boolean;
   doneReason?: string;
   timestamp: number;
+}
+
+export type ScreenQuestionType =
+  | 'coding'
+  | 'aptitude'
+  | 'mcq'
+  | 'comparison'
+  | 'technical_interview';
+
+export type ScreenTaskStatus =
+  | 'idle'
+  | 'selecting_area'
+  | 'capturing'
+  | 'capture_added'
+  | 'extracting'
+  | 'ready_to_generate'
+  | 'selecting'
+  | 'generating'
+  | 'queued'
+  | 'ready'
+  | 'cancelled'
+  | 'error';
+
+export type ScreenCaptureOcrStatus = 'pending' | 'extracting' | 'ready' | 'error';
+
+export interface ScreenCaptureItem {
+  id: string;
+  captureVersion: number;
+  imageBase64: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  region?: { x: number; y: number; width: number; height: number };
+  displayId?: string;
+  captureTimeMs?: number;
+  extractionTimeMs?: number;
+  ocrStatus: ScreenCaptureOcrStatus;
+  extractedText: string;
+  lines?: ScreenOcrLine[];
+  ocrEngine?: string;
+  ocrError?: string;
+  createdAt: number;
+}
+
+export interface ScreenCaptureDisplay {
+  id: string;
+  label: string;
+  bounds: { x: number; y: number; width: number; height: number };
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface ScreenOcrWord {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  confidence?: number;
+}
+
+export interface ScreenOcrLine {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  confidence?: number;
+  words?: ScreenOcrWord[];
+}
+
+export interface ExtractedScreenQuestion {
+  id: string;
+  shortTitle: string;
+  questionType: ScreenQuestionType;
+  programmingLanguage?: string;
+  fullText: string;
+  preview: string;
+  hasSubparts: boolean;
+  isClipped: boolean;
+  clippingReason?: string;
+  hasVisualDependency: boolean;
+  visualDependencyReason?: string;
+  confidence: number;
+  region: 'main' | 'sidebar' | 'header' | 'unknown';
+}
+
+export interface ScreenLatencyMetrics {
+  captureTimeMs?: number;
+  extractionTimeMs?: number;
+  firstTokenMs?: number;
+  totalTimeMs?: number;
+}
+
+export interface ScreenFollowUpTurn {
+  id: string;
+  prompt: string;
+  answerSummary?: string;
+  timestamp: number;
+}
+
+export interface ScreenTaskState {
+  taskId: string;
+  version: number;
+  isPanelOpen: boolean;
+  status: ScreenTaskStatus;
+  captures: ScreenCaptureItem[];
+  shortTitle: string;
+  selectedQuestion: string;
+  questionType: ScreenQuestionType;
+  programmingLanguage?: string;
+  rawExtractedText: string;
+  candidates: ExtractedScreenQuestion[];
+  requiresSelection: boolean;
+  warnings: string[];
+  conflicts: string[];
+  followUps: ScreenFollowUpTurn[];
+  answer?: CopilotAnswer | null;
+  queuedAnswer?: CopilotAnswer | null;
+  streamingText?: string;
+  metrics: ScreenLatencyMetrics;
+  modelName?: string;
+  modelSupportsVision?: boolean;
+  extractionMethod?: string;
+  error?: string | null;
 }
 
 export interface SessionRecord {

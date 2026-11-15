@@ -25,7 +25,11 @@ const SAFE_TECH_REPLACEMENTS: [RegExp, string][] = [
   [/\b(rest\s*api|restful\s*api)\b/gi, 'REST API'],
   [/\b(array\s*list|arraylist)\b/gi, 'ArrayList'],
   [/\b(linked\s*list|linkedlist)\b/gi, 'LinkedList'],
-  [/\b(hash\s*map|hashmap)\b/gi, 'HashMap']
+  [/\b(hash\s*map|hashmap)\b/gi, 'HashMap'],
+  [/\bmethod\s+over\s*load(?:ing)?\b/gi, 'method overloading'],
+  [/\bmethod\s+over\s*rid(?:ing)?\b/gi, 'method overriding'],
+  [/\bover\s*loading\b/gi, 'overloading'],
+  [/\bover\s*riding\b/gi, 'overriding']
 ];
 
 import { normalizeTechnicalTerms, TermNormalizationResult } from './technicalTermNormalizer';

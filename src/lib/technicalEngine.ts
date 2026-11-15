@@ -387,6 +387,196 @@ Sending SMS to +1-555-0199: Security code: 492018
   }
 
   // -----------------------------------------------------------------
+  // 4A. Method Overloading (Compile-Time Polymorphism)
+  // -----------------------------------------------------------------
+  if (
+    (qLower.includes('overload') || qLower.includes('overloading')) &&
+    !qLower.includes('overrid') &&
+    !qLower.includes('difference') &&
+    !qLower.includes('vs') &&
+    !qLower.includes('versus') &&
+    !qLower.includes('compare')
+  ) {
+    const spokenScript = 'Method overloading is a compile-time polymorphism feature in Java where multiple methods within the same class share the exact same name but have different parameter lists—differing by argument count, data types, or sequence of parameters. It is resolved entirely at compile time through static binding with zero runtime performance penalty. Crucially, return type alone cannot distinguish overloaded methods because the compiler cannot determine which method to call without inspecting the argument types at the invocation site. Overloading enhances code readability and consistency by allowing related operations to share an intuitive, unified method name.';
+
+    const summary = `### 1. Definition & Core Mechanism
+**Method Overloading** is a compile-time polymorphism mechanism in Java where two or more methods within the same class share the exact same method name but possess distinct parameter signatures.
+
+- **Signature Requirements:** Overloaded methods must differ in:
+  1. The **number** of parameters (e.g. \`add(int, int)\` vs \`add(int, int, int)\`).
+  2. The **data types** of parameters (e.g. \`add(int, int)\` vs \`add(double, double)\`).
+  3. The **sequence/order** of different parameter types (e.g. \`display(int, String)\` vs \`display(String, int)\`).
+- **Static Resolution (Early Binding):** The Java compiler binds the method invocation directly to the exact target method bytecode at compile time by analyzing the argument types passed at the call site.
+- **Return Type Rule:** Changing only the return type does **NOT** constitute valid method overloading. If two methods share the same parameter types but differ only in return type, the Java compiler raises a compile-time error (\`method already defined\`).
+
+---
+
+### 2. Compilable Java Code Example
+\`\`\`java
+public class Calculator {
+    // 1. Two integer parameters
+    public int add(int a, int b) {
+        return a + b;
+    }
+
+    // 2. Overloaded: Three integer parameters (differing parameter count)
+    public int add(int a, int b, int c) {
+        return a + b + c;
+    }
+
+    // 3. Overloaded: Two double parameters (differing parameter types)
+    public double add(double a, double b) {
+        return a + b;
+    }
+
+    public static void main(String[] args) {
+        Calculator calc = new Calculator();
+        System.out.println("Sum (2 ints): " + calc.add(10, 20));       // calls add(int, int) -> 30
+        System.out.println("Sum (3 ints): " + calc.add(10, 20, 30));   // calls add(int, int, int) -> 60
+        System.out.println("Sum (doubles): " + calc.add(5.5, 4.5));    // calls add(double, double) -> 10.0
+    }
+}
+\`\`\`
+
+---
+
+### 3. Key Rules & Production Best Practices
+1. **Zero Runtime Overhead:** Because overload resolution happens statically at compile time, there is zero virtual method table (\`vtable\`) lookup cost during execution.
+2. **Autoboxing and Varargs:** When overloading methods with primitives, wrapper types, or varargs, the compiler prefers the most specific exact match first, followed by widening primitives, then autoboxing, and finally varargs.
+3. **Constructor Overloading:** Commonly utilized in enterprise domain models (POJOs/DTOs) to allow object instantiation with default values or full attribute payloads.`;
+
+    return {
+      id,
+      question: prompt,
+      mode: 'coding',
+      directAnswer: spokenScript,
+      summary,
+      spokenScript,
+      bullets: [
+        'Definition: Multiple methods in the same class sharing the same name with different parameter signatures.',
+        'Compile-Time Resolution: Statically bound by the compiler during compilation; zero runtime performance penalty.',
+        'Parameter Rules: Must differ in argument count, argument types, or parameter ordering.',
+        'Return Type Guard: Return type alone cannot overload a method; parameter signatures must differ.'
+      ],
+      codeSnippet: {
+        language: 'java',
+        code: `public int add(int a, int b) { return a + b; }\npublic double add(double a, double b) { return a + b; }\npublic int add(int a, int b, int c) { return a + b + c; }`,
+        explanation: 'Overloaded methods sharing name "add" with distinct parameter signatures resolved at compile time.',
+        timeComplexity: 'O(1) static method binding',
+        spaceComplexity: 'O(1) auxiliary overhead'
+      },
+      tradeoffs: [
+        'Improves API readability and consistency across related operations.',
+        'Overloading with multiple auto-boxed or varargs parameters can create ambiguous invocation compiler errors if not cleanly designed.'
+      ],
+      timestamp: Date.now()
+    };
+  }
+
+  // -----------------------------------------------------------------
+  // 4B. Method Overriding (Runtime Polymorphism)
+  // -----------------------------------------------------------------
+  if (
+    (qLower.includes('overrid') || qLower.includes('overriding')) &&
+    !qLower.includes('overload') &&
+    !qLower.includes('difference') &&
+    !qLower.includes('vs') &&
+    !qLower.includes('versus') &&
+    !qLower.includes('compare')
+  ) {
+    const spokenScript = 'Method overriding is a runtime polymorphism feature in object-oriented programming where a subclass provides a specific implementation of a method that is already defined in its superclass, using the exact same method name, parameter list, and a compatible or covariant return type. It is resolved dynamically at runtime through late binding using virtual method tables based on the actual object instantiated on the heap. In Java, methods are overridden using the @Override annotation, which catches signature mismatches at compile time. Overriding is the foundational mechanism for dynamic dispatch and frameworks like Spring, enabling the Open-Closed Principle where client code operates on abstract interfaces while concrete subclasses provide specialized execution.';
+
+    const summary = `### 1. Definition & Core Mechanism
+**Method Overriding** is a runtime polymorphism (dynamic binding) mechanism in OOP where a child class defines a specialized implementation of an instance method inherited from its parent class or interface.
+
+- **Signature Match:** The overriding method must possess the exact same method name, parameter list, and a compatible (or covariant) return type.
+- **Dynamic Method Dispatch:** Method calls are resolved at runtime based on the actual runtime object on the heap, not the reference type. The JVM uses a **Virtual Method Table (vtable)** to look up the concrete method pointer.
+- **The \`@Override\` Annotation:** While optional, marking methods with \`@Override\` instructs the compiler to verify that a superclass method actually matches the signature, preventing accidental overloading.
+
+---
+
+### 2. Overriding Rules in Java
+1. **Access Modifiers:** The overriding method cannot have a *more restrictive* access modifier than the overridden method (e.g., if parent is \`protected\`, child can be \`protected\` or \`public\`, but not \`private\`).
+2. **Private, Static & Final Methods:**
+   - \`private\` methods cannot be overridden because they are not visible to subclasses.
+   - \`final\` methods cannot be overridden to prevent alteration of critical invariant logic.
+   - \`static\` methods cannot be overridden; re-declaring a static method in a subclass results in **method hiding**, which is resolved statically at compile time.
+3. **Exceptions:** An overriding method cannot declare broader checked exceptions than the superclass method, though it may declare fewer, more specific (subclass) checked exceptions, or any unchecked exceptions.
+
+---
+
+### 3. Compilable Java Code Example
+\`\`\`java
+class Animal {
+    // Superclass method
+    public void makeSound() {
+        System.out.println("The animal makes a generic sound.");
+    }
+}
+
+class Dog extends Animal {
+    // Overriding implementation with identical signature
+    @Override
+    public void makeSound() {
+        System.out.println("The dog barks: Woof! Woof!");
+    }
+}
+
+class Cat extends Animal {
+    @Override
+    public void makeSound() {
+        System.out.println("The cat meows: Meow! Meow!");
+    }
+}
+
+public class OverridingDemo {
+    public static void main(String[] args) {
+        // Polymorphic reference: Reference type is Animal, Heap objects are Dog and Cat
+        Animal pet1 = new Dog();
+        Animal pet2 = new Cat();
+
+        // JVM dynamically dispatches to Dog.makeSound() and Cat.makeSound() at runtime
+        pet1.makeSound(); // Output: The dog barks: Woof! Woof!
+        pet2.makeSound(); // Output: The cat meows: Meow! Meow!
+    }
+}
+\`\`\`
+
+---
+
+### 4. Real-World Applications & Architecture
+- **Framework Extension Points:** Spring framework controllers, interceptors, and filters override base methods (e.g. \`HandlerInterceptor.preHandle\`) to insert cross-cutting concerns.
+- **Open-Closed Principle:** New subclass implementations can be plugged in without changing existing service orchestration code.`;
+
+    return {
+      id,
+      question: prompt,
+      mode: 'coding',
+      directAnswer: spokenScript,
+      summary,
+      spokenScript,
+      bullets: [
+        'Definition: Subclass provides a specialized implementation of a method defined in its superclass.',
+        'Runtime Resolution: Dynamic dispatch resolves the call at runtime based on the actual object on the heap via vtable.',
+        'Signature Match: Method name, parameter types, and count must be identical; return type must be covariant.',
+        'Rules: Cannot be more restrictive in visibility; static, private, and final methods cannot be overridden.'
+      ],
+      codeSnippet: {
+        language: 'java',
+        code: `Animal pet = new Dog();\npet.makeSound(); // Dynamically dispatches to Dog.makeSound() via vtable at runtime`,
+        explanation: 'Runtime polymorphism via dynamic method dispatch in Java.',
+        timeComplexity: 'O(1) vtable pointer lookup',
+        spaceComplexity: 'O(1) stack reference overhead'
+      },
+      tradeoffs: [
+        'Enables modular, pluggable architectures (Open-Closed Principle).',
+        'Incurs a micro-overhead from vtable indirection compared to static method calls, which JIT compilers frequently inline when monomorphic.'
+      ],
+      timestamp: Date.now()
+    };
+  }
+
+  // -----------------------------------------------------------------
   // 5. Authentication in Java (Spring Security & JWT) - Test Requirement 3
   // -----------------------------------------------------------------
   if (
@@ -3162,6 +3352,8 @@ export function hasDeterministicTechnicalAnswer(prompt: string): boolean {
     q.includes('binary search') ||
     q.includes('jvm') ||
     q.includes('polymorphism') ||
+    ((q.includes('overload') || q.includes('overloading')) && !q.includes('overrid')) ||
+    ((q.includes('overrid') || q.includes('overriding')) && !q.includes('overload')) ||
     (q.includes('inheritance') && (q.includes('java') || q.includes('oop') || q.includes('explain') || q.includes('what is'))) ||
     q.includes('nullpointer') ||
     q.includes('null pointer') ||

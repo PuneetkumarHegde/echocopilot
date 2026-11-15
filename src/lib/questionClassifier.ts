@@ -135,6 +135,8 @@ const TECHNICAL_TOPICS = [
   'garbage collection', 'memory leak', 'solid principles', 'rest api', 'graphql',
   'docker', 'kubernetes', 'jwt', 'oauth', 'tcp', 'udp', 'http', 'https', 'dns',
   'cpu', 'gpu', 'ram', 'jvm', 'v8', 'compiler', 'interpreter', 'exception',
+  'method overloading', 'method overriding', 'overloading', 'overriding', 'overload', 'override',
+  'polymorphism', 'inheritance', 'encapsulation', 'abstraction', 'abstract class', 'interface',
   // Electrical & Electronics
   'ohm', 'kirchhoff', 'voltage', 'current', 'resistance', 'impedance', 'diode',
   'transistor', 'mosfet', 'op-amp', 'transformer', 'ac', 'dc', 'capacitance',
@@ -175,20 +177,42 @@ export function isDualConceptComparison(text: string): { isDual: boolean; subjec
     return { isDual: true, subject1: vsMatch[1].trim(), subject2: vsMatch[2].trim() };
   }
 
-  const compareMatch = lower.match(/\bcompare\s+(.+?)\s+\b(?:and|with|to|vs)\b\s+(.+)$/i);
+  const compareMatch = lower.match(/\b(?:compare|differentiate)\s+(.+?)\s+\b(?:and|with|to|vs|versus)\b\s+(.+)$/i);
   if (compareMatch) {
     return { isDual: true, subject1: compareMatch[1].trim(), subject2: compareMatch[2].trim() };
   }
 
-  // Pattern 2: "Explain X and Y", "Describe X and Y", "What are X and Y", "What is X and Y"
-  const dualMatch = lower.match(/^(?:explain|describe|what\s+are|what\s+is)\s+(.+?)\s+\band\b\s+(.+)$/i);
-  if (dualMatch) {
-    const s1 = dualMatch[1].trim();
-    const s2 = dualMatch[2].trim();
+  // Pattern 2: Interrogative / Imperative comparison questions:
+  // e.g. "Can you explain X and Y", "Tell me about X and Y", "What is X and Y", "Explain X and Y", "What are X and Y"
+  const verbMatch = lower.match(/^(?:(?:can|could|would)\s+you\s+)?(?:explain|describe|tell\s+me\s+about|what\s+are|what\s+is|walk\s+me\s+through|how\s+do)\s+(.+?)\s+\b(?:and|or|vs|versus)\b\s+(.+)$/i);
+  if (verbMatch) {
+    const s1 = verbMatch[1].replace(/^(?:the\s+difference\s+between\s+|the\s+concepts?\s+of\s+|both\s+)/i, '').trim();
+    const s2 = verbMatch[2].replace(/\s+(?:differ|work|compare|differently|in\s+\w+)$/i, '').trim();
     const stopWords = new Set(['you', 'me', 'it', 'them', 'this', 'that', 'these', 'those', 'here', 'there', 'why', 'how']);
-    if (!stopWords.has(s1) && !stopWords.has(s2) && s1.length >= 2 && s2.length >= 2) {
+    const isPropertyWord = /\b(?:its\b|their\b|complexity|time\s+complexity|space\s+complexity|working|workings|mechanism|implementation|internal|internals|constraints?|limitations?|drawbacks?|use\s+cases?|applications?|pros?|cons?|advantages?|disadvantages?|properties|lifecycle|steps|syntax)\b/i.test(s2);
+    if (!stopWords.has(s1) && !stopWords.has(s2) && !isPropertyWord && s1.length >= 2 && s2.length >= 2) {
       if (!/\b(?:pros?|cons?|advantages?|disadvantages?|strengths?|weaknesses?|differences?)\b/i.test(s1)) {
         return { isDual: true, subject1: s1, subject2: s2 };
+      }
+    }
+  }
+
+  // Pattern 3: Dual technical concept prompt (e.g. "method overloading and overriding", "method overloading and method overriding", "overloading and overriding", "process and thread")
+  const isDeclarativeNarrative = /^(?:our\s+system|we\s+(?:use|have|are|built)|in\s+our|i\s+(?:have|am|use))\b/i.test(lower);
+  const wordCount = clean.split(/\s+/).length;
+  if (!isDeclarativeNarrative && wordCount <= 10) {
+    const dualConceptMatch = lower.match(/^(.+?)\s+\b(?:and|or|vs|versus)\b\s+(.+)$/i);
+    if (dualConceptMatch) {
+      const s1 = dualConceptMatch[1].replace(/^(?:the\s+concepts?\s+of\s+|both\s+|about\s+)/i, '').trim();
+      const s2 = dualConceptMatch[2].replace(/\s+(?:in\s+\w+|explained|comparison|please|questions?)$/i, '').trim();
+      const stopWords = new Set(['you', 'me', 'it', 'them', 'this', 'that', 'these', 'those', 'here', 'there', 'why', 'how', 'yes', 'no', 'so', 'good']);
+      const isPropertyWord = /\b(?:its\b|their\b|complexity|time\s+complexity|space\s+complexity|working|workings|mechanism|implementation|internal|internals|constraints?|limitations?|drawbacks?|use\s+cases?|applications?|pros?|cons?|advantages?|disadvantages?|properties|lifecycle|steps|syntax)\b/i.test(s2);
+      if (!stopWords.has(s1) && !stopWords.has(s2) && !isPropertyWord && s1.length >= 2 && s2.length >= 2) {
+        const s1IsTech = TECHNICAL_TOPICS.some(t => s1.includes(t)) || /\b(?:overloading|overriding|polymorphism|inheritance|class|interface|thread|process|method|function)\b/i.test(s1);
+        const s2IsTech = TECHNICAL_TOPICS.some(t => s2.includes(t)) || /\b(?:overloading|overriding|polymorphism|inheritance|class|interface|thread|process|method|function)\b/i.test(s2);
+        if (s1IsTech && s2IsTech) {
+          return { isDual: true, subject1: s1, subject2: s2 };
+        }
       }
     }
   }
@@ -317,10 +341,10 @@ export function detectFollowUpReference(
 
   // 3. Follow-up inquiry patterns (asking about properties/constraints/mechanisms/subtopics without naming main subject)
   const isPropertyInquiry = 
-    /\b(limitations?|drawbacks?|disadvantages?|advantages?|benefits?|constraints?|trade-?offs?|internally|statelessness|working|mechanism|example)\b/i.test(lower);
+    /\b(limitations?|drawbacks?|disadvantages?|advantages?|benefits?|constraints?|trade-?offs?|internally|statelessness|working|mechanism|example|expiration|invalidation|revocation|refresh)\b/i.test(lower);
 
   const isShortFollowUp = 
-    /^(why\??|why\s+is\s+that\??|why\s+so\??|how\s+so\??|what\s+about|how\s+about|how\s+would\s+you\s+handle|how\s+do\s+you\s+handle|how\s+to\s+handle|could\s+you\s+elaborate|can\s+you\s+elaborate|and\s+then|what\s+happens\s+next)\b/i.test(lower);
+    /^(why\??|why\s+is\s+that\??|why\s+so\??|how\s+so\??|what\s+about|how\s+about|could\s+you\s+elaborate|can\s+you\s+elaborate|and\s+then|what\s+happens\s+next)\b/i.test(lower);
 
   const isComparativeFollowUp = 
     /\b(?:differ(?:s)?\s+from|different\s+(?:from|to|than)|difference\s+with|compare\s+(?:it|this|that)?\s*(?:with|to))\b/i.test(lower);
@@ -461,7 +485,21 @@ export function isQuestionClause(text: string): boolean {
   const isCandidateExplanation = /^(?:i\s+(?:can|will|want\s+to|would\s+like\s+to|have)|let\s+me|we\s+(?:can|will|should|have))\s+(?:explain|describe|tell|walk)\b/i.test(stripped);
   if (isCandidateExplanation) return false;
 
+  // Guard: Declarative statement without '?' (e.g. "I worked on...", "We use...", "This is...")
+  const isDeclarative = /^(?:i\s+(?:am|have|think|worked|prefer|built|was)|we\s+(?:use|are|have|built)|this\s+is|it\s+is|that\s+is|my\s+experience|our\s+system)\b/i.test(stripped);
+  if (isDeclarative && !clean.endsWith('?')) return false;
+
   if (isDualConceptComparison(clean).isDual || isDualConceptComparison(stripped).isDual) return true;
+
+  // Check if clause is a standalone technical interview concept
+  const lowerStripped = stripped.toLowerCase().replace(/[.!;]+$/, '').trim();
+  const isTechConcept = TECHNICAL_TOPICS.some(t => {
+    if (lowerStripped === t) return true;
+    if (lowerStripped === `${t} in java` || lowerStripped === `${t} in python` || lowerStripped === `${t} in c++` || lowerStripped === `${t} in javascript` || lowerStripped === `${t} in os`) return true;
+    return false;
+  });
+  if (isTechConcept) return true;
+
   return INTERROGATIVE_PATTERNS.some(p => p.test(stripped) || p.test(clean));
 }
 
@@ -748,7 +786,7 @@ export function classifyUtterance(rawText: string, recentContext: ConversationTu
   const hasTechTopic = TECHNICAL_TOPICS.some(topic => lower.includes(topic));
   const hasActionQuery = /\b(use|work|workings|benefit|disadvantage|issue|error|pattern|structure|algorithm|lifecycle|scope|law|equation|principle|formula|method|test|analysis|calculation|design|trade-?off)\b/i.test(lower);
 
-  if (hasTechTopic && (hasActionQuery || clean.endsWith('?')) && words.length >= 3) {
+  if (hasTechTopic && (hasActionQuery || clean.endsWith('?')) && words.length >= 2) {
     return {
       isQuestion: true,
       intent: 'GENUINE_QUESTION',

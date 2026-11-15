@@ -7,7 +7,7 @@
  */
 
 import { UserProfile, ProjectRecord, TargetJobDescription } from './profileTypes';
-import { ConversationTurnSummary, detectFollowUpReference, extractConceptFromQuestion } from './questionClassifier';
+import { ConversationTurnSummary, detectFollowUpReference, extractConceptFromQuestion, isDualConceptComparison } from './questionClassifier';
 
 export type QuestionIntent =
   | 'GENERAL_TECHNICAL'        // Technical concepts, mechanisms, principles (Java, Python, OS, etc.)
@@ -125,11 +125,14 @@ export function classifyQuestionIntent(
 
   // 2. Comparison / Difference Question Check
   // Matches "difference between X and Y", "compare X and Y", "X vs Y", "X versus Y", "differentiate X and Y", "X differ from Y", etc.
+  // as well as dual-concept questions like "method overloading and overriding", "explain overloading and overriding".
+  const dualCheck = isDualConceptComparison(q);
   const isComparisonQuery = 
+    dualCheck.isDual ||
     /\b(difference\s+between|compare\b|vs\b|versus\b|differentiate\s+between|distinguish\s+between|trade-?offs?\s+between|differ\s+from|differs\s+from|different\s+from|contrast\s+.*\s+(with|and)|which\s+is\s+better|which\s+one\s+to\s+use)\b/i.test(qLower);
 
   if (isComparisonQuery) {
-    const concepts = extractComparisonConcepts(qLower, contextHistory);
+    const concepts = extractComparisonConcepts(qLower, contextHistory, dualCheck);
     const subject = concepts.conceptC
       ? `${concepts.conceptA} vs ${concepts.conceptB} vs ${concepts.conceptC}`
       : (concepts.conceptA && concepts.conceptB ? `${concepts.conceptA} vs ${concepts.conceptB}` : 'Comparison');
@@ -311,7 +314,8 @@ export function classifyQuestionIntent(
 
 export function extractComparisonConcepts(
   query: string,
-  contextHistory?: ConversationTurnSummary[]
+  contextHistory?: ConversationTurnSummary[],
+  precalculatedDual?: { isDual: boolean; subject1?: string; subject2?: string }
 ): { conceptA?: string; conceptB?: string; conceptC?: string } {
   const q = query.toLowerCase();
 
@@ -355,6 +359,16 @@ export function extractComparisonConcepts(
       conceptA: cleanConceptName(threeWayDiff[1]),
       conceptB: cleanConceptName(threeWayDiff[2]),
       conceptC: cleanConceptName(threeWayDiff[3])
+    };
+  }
+
+  // Dual-concept check (e.g. "method overloading and overriding", "overloading and overriding")
+  const dual = precalculatedDual?.isDual ? precalculatedDual : isDualConceptComparison(query);
+  if (dual.isDual && dual.subject1 && dual.subject2) {
+    const pair = normalizeContextualPair(dual.subject1, dual.subject2);
+    return {
+      conceptA: pair.conceptA,
+      conceptB: pair.conceptB
     };
   }
 
@@ -425,6 +439,7 @@ function cleanConceptName(concept: string): string {
   return concept
     .replace(/^(an?|the)\s+/i, '')
     .replace(/^(what\s+is\s+(the\s+)?difference\s+between\s+)/i, '')
+    .replace(/^(?:can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:explain|describe|tell\s+me\s+about|what\s+is|what\s+are)\s+(?:the\s+concepts?\s+of\s+|an?|the\s+)?/i, '')
     .replace(/^(could\s+you\s+(also\s+)?explain\s+(?:its\s+)?limitations\s+and\s+how\s+|how\s+does\s+|how\s+is\s+|how\s+)/i, '')
     .replace(/\s+(?:in|on|using|with)\s+(?:github|gitlab|git|java|python|javascript|c\+\+|sql|postgres|database|os)$/i, '')
     .replace(/[?.!,;:]+$/g, '')
