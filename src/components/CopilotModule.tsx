@@ -692,9 +692,14 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
         if (event.error === 'no-speech') return;
         console.warn('Speech recognition event error:', event.error);
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setMicPermissionState('denied');
-          setIsMicListening(false);
-          setErrorMessage('Microphone access was denied. Please allow microphone permissions in your browser address bar.');
+          console.warn('[CopilotModule] Browser speech service not allowed or unavailable -> falling back to PCM stream recorder');
+          if (micMediaStreamRef.current && !micPcmRecorderRef.current) {
+            startMicPcmRecorder(micMediaStreamRef.current);
+          } else if (!micMediaStreamRef.current) {
+            setMicPermissionState('denied');
+            setIsMicListening(false);
+            setErrorMessage('Microphone access was denied. Please allow microphone permissions in your browser address bar.');
+          }
         } else if (event.error === 'network' || event.error === 'aborted') {
           console.log(`[CopilotModule] Browser Web Speech error (${event.error}) -> activating PCM stream recorder fallback`);
           if (micMediaStreamRef.current && !micPcmRecorderRef.current) {
@@ -751,7 +756,7 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
     micPcmRecorderRef.current = startPcmStreamRecorder({
       stream: micStream,
       source: 'mic',
-      silenceThresholdMs: 700,
+      silenceThresholdMs: 750,
       preRollMs: 350,
       minUtteranceDurationSec: 0.35,
       onAudioLevel: (level) => {

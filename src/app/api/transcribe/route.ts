@@ -2,11 +2,35 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { normalizeTechnicalTerms } from '@/lib/technicalTermNormalizer';
 
 const execFileAsync = promisify(execFile);
+
+let daemonSpawnAttempted = false;
+async function ensureWhisperDaemon() {
+  if (daemonSpawnAttempted) return;
+  daemonSpawnAttempted = true;
+  try {
+    const probe = await fetch('http://127.0.0.1:5001/health', { signal: AbortSignal.timeout(600) }).catch(() => null);
+    if (probe && probe.ok) return;
+
+    const serverScript = path.join(process.cwd(), 'scripts', 'whisper_server.py');
+    if (fs.existsSync(serverScript)) {
+      const child = spawn('py', ['-3.12', '-u', serverScript], {
+        cwd: process.cwd(),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      child.unref();
+      console.log('[Transcribe API] Auto-spawned background Faster-Whisper daemon (port 5001).');
+    }
+  } catch (err) {
+    console.warn('[Transcribe API] Could not auto-spawn whisper daemon:', err);
+  }
+}
 
 function analyzeWavBuffer(buf: Buffer) {
   if (buf.length < 44) return { valid: false, reason: 'Buffer too small', durationSec: 0, maxPeak: 0, rms: 0, isAudible: false };
@@ -198,7 +222,7 @@ export async function POST(req: NextRequest) {
           method: 'POST',
           headers: { 'Content-Type': 'audio/wav' },
           body: audioBuffer,
-          signal: AbortSignal.timeout(3500)
+          signal: AbortSignal.timeout(6000)
         });
         if (whisperRes.ok) {
           const whisperData = await whisperRes.json();
@@ -216,7 +240,8 @@ export async function POST(req: NextRequest) {
           });
         }
       } catch {
-        // Daemon not running or timed out, proceed to CLI or SAPI
+        // Daemon not running or timed out; auto-spawn for subsequent turns and proceed to fallback
+        ensureWhisperDaemon();
       }
 
       // 4B. Local Faster-Whisper CLI fallback
@@ -228,7 +253,7 @@ export async function POST(req: NextRequest) {
         const cliScriptPath = path.join(process.cwd(), 'scripts', 'transcribe.py');
         if (fs.existsSync(cliScriptPath)) {
           try {
-            const { stdout } = await execFileAsync('py', ['-3.12', cliScriptPath, tempPath], { timeout: 6000 });
+            const { stdout } = await execFileAsync('py', ['-3.12', cliScriptPath, tempPath], { timeout: 10000 });
             const transcript = (stdout || '').trim();
             if (transcript.length >= 2) {
               const elapsedMs = Date.now() - startTime;

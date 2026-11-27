@@ -312,9 +312,9 @@ export function startPcmStreamRecorder(options: PcmStreamRecorderOptions): PcmSt
     }
 
     // Adaptive speech detection thresholds:
-    // Supports quiet, normal, and loud speech while rejecting continuous background noise
-    const speechStartThreshold = Math.max(0.012, noiseFloor * 2.2);
-    const speechContinueThreshold = Math.max(0.007, noiseFloor * 1.4);
+    // Supports quiet, normal, and loud speech on any microphone while rejecting continuous background noise
+    const speechStartThreshold = Math.max(0.0075, noiseFloor * 2.0);
+    const speechContinueThreshold = Math.max(0.0045, noiseFloor * 1.4);
 
     const now = Date.now();
     if (!isSpeaking) {
@@ -365,8 +365,8 @@ export function startPcmStreamRecorder(options: PcmStreamRecorderOptions): PcmSt
       }
     }
 
-    // Maximum speech chunk ceiling (15.0 seconds) allowing complete technical questions without premature truncation
-    if (totalSamples >= 16000 * 15.0) {
+    // Maximum speech chunk ceiling (8.0 seconds) allowing complete technical questions without excessive latency
+    if (totalSamples >= 16000 * 8.0) {
       console.log(`[WavRecorder] MAX_CHUNK_CEILING reached: ${(totalSamples/16000).toFixed(2)}s. Flushing.`);
       flush();
     }

@@ -1,6 +1,30 @@
 const { app, BrowserWindow, ipcMain, screen, desktopCapturer, nativeImage, globalShortcut } = require('electron');
 const path = require('path');
 const http = require('http');
+const fs = require('fs');
+const { spawn } = require('child_process');
+
+let whisperProcess = null;
+
+function startWhisperDaemon() {
+  const rootDir = path.join(__dirname, '..');
+  const scriptPath = path.join(rootDir, 'scripts', 'whisper_server.py');
+  if (fs.existsSync(scriptPath)) {
+    try {
+      whisperProcess = spawn('py', ['-3.12', '-u', scriptPath], {
+        cwd: rootDir,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      console.log('[Electron] Background Faster-Whisper daemon spawned (PID:', whisperProcess.pid, ')');
+      whisperProcess.on('error', (err) => {
+        console.warn('[Electron] Faster-Whisper daemon spawn error:', err.message);
+      });
+    } catch (e) {
+      console.warn('[Electron] Could not launch Faster-Whisper daemon:', e.message);
+    }
+  }
+}
 
 let mainWindow = null;
 
@@ -843,11 +867,16 @@ app.on('before-quit', (e) => {
 
 app.on('will-quit', (e) => {
   console.log('[Electron] will-quit event');
+  if (whisperProcess) {
+    try { whisperProcess.kill(); } catch {}
+    whisperProcess = null;
+  }
 });
 
 // App lifecycle
 app.whenReady().then(() => {
   console.log('[Electron] app.whenReady fired');
+  startWhisperDaemon();
   createWindow();
 
   app.on('activate', () => {
