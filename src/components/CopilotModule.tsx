@@ -756,9 +756,9 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
     micPcmRecorderRef.current = startPcmStreamRecorder({
       stream: micStream,
       source: 'mic',
-      silenceThresholdMs: 750,
-      preRollMs: 350,
-      minUtteranceDurationSec: 0.35,
+      silenceThresholdMs: 480,
+      preRollMs: 250,
+      minUtteranceDurationSec: 0.30,
       onAudioLevel: (level) => {
         setMicAudioLevel(level);
         if (level > 2) setIsMicReceivingAudio(true);
@@ -987,9 +987,9 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
       tabPcmRecorderRef.current = startPcmStreamRecorder({
         stream,
         source: 'meeting',
-        silenceThresholdMs: 700,
-        preRollMs: 350,
-        minUtteranceDurationSec: 0.35,
+        silenceThresholdMs: 480,
+        preRollMs: 250,
+        minUtteranceDurationSec: 0.30,
         onAudioLevel: (level) => {
           setTabAudioLevel(level);
           if (level > 2) setIsTabReceivingAudio(true);

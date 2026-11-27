@@ -401,7 +401,7 @@ export async function POST(req: NextRequest) {
             prompt: 'ping',
             stream: false,
             options: { num_predict: 1 },
-            keep_alive: '10m'
+            keep_alive: -1
           }),
           signal: AbortSignal.timeout(6000)
         });
@@ -722,7 +722,7 @@ export async function POST(req: NextRequest) {
       const modelName = model || process.env.OLLAMA_MODEL || 'qwen2.5:3b';
       const effectiveTemp = typeof (body as any).temperature === 'number' ? (body as any).temperature : 0.2;
       const isTwoSentences = /two sentences|2 sentences|briefly|in 2 sentences/i.test(cleanQuery);
-      const defaultTokens = isTwoSentences ? 250 : 1200;
+      const defaultTokens = isTwoSentences ? 200 : 450;
       const effectiveMaxTokens = typeof (body as any).maxTokens === 'number' ? (body as any).maxTokens : defaultTokens;
       const configuredLanguage = (body as any).interviewLanguage || 'Java';
 
@@ -756,7 +756,7 @@ export async function POST(req: NextRequest) {
                   num_predict: effectiveMaxTokens,
                   temperature: effectiveTemp
                 },
-                keep_alive: '10m'
+                keep_alive: -1
               }),
               signal: req.signal
             });

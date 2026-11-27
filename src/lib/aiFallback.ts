@@ -965,7 +965,7 @@ export async function generateOllamaAnswer(
   const effectiveUserPrompt = promptPayload.userPrompt;
   const temperature = typeof optionsParam?.temperature === 'number' ? optionsParam.temperature : 0.2;
   const isTwoSentences = /two sentences|2 sentences|briefly|in 2 sentences/i.test(prompt);
-  const defaultTokens = isTwoSentences ? 250 : 1200;
+  const defaultTokens = isTwoSentences ? 200 : 450;
   const maxTokens = typeof optionsParam?.maxTokens === 'number' ? optionsParam.maxTokens : defaultTokens;
 
   try {
