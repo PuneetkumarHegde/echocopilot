@@ -603,8 +603,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 0B. Instant Zero-Latency Technical & DSA Knowledge Interceptor (Tests A, C, & Follow-ups)
-    if (intentResult.intent === 'DSA_PROBLEM' || intentResult.intent === 'CONCEPT_EXPLANATION' || intentResult.intent === 'GENERAL_TECHNICAL' || intentResult.intent === 'FOLLOW_UP') {
+    // 0B. Instant Zero-Latency Technical & DSA Knowledge Interceptor (Tests A, C, Coding & Follow-ups)
+    if (intentResult.intent === 'DSA_PROBLEM' || intentResult.intent === 'CONCEPT_EXPLANATION' || intentResult.intent === 'GENERAL_TECHNICAL' || intentResult.intent === 'FOLLOW_UP' || intentResult.intent === 'CODING_REQUEST') {
       const targetQuery = (followUpCheck?.isFollowUp && followUpCheck.resolvedPrompt && hasDeterministicTechnicalAnswer(followUpCheck.resolvedPrompt))
         ? followUpCheck.resolvedPrompt
         : cleanQuery;

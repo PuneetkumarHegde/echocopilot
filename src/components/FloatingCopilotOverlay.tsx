@@ -981,7 +981,7 @@ export const FloatingCopilotOverlay: React.FC<FloatingCopilotOverlayProps> = ({
 
         {/* Compact Collapsible Read Screen Section (Region Selection + Multi-Capture + Explicit Generate) */}
         {screenTask && screenTask.isPanelOpen && onCaptureScreenArea && onGenerateScreenAnswer && (
-          <div className="max-h-[245px] overflow-y-auto shrink-0">
+          <div className="max-h-[285px] overflow-y-auto shrink-0">
             <ScreenCapturePanel
               screenTask={screenTask}
               compact={true}

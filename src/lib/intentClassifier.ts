@@ -254,7 +254,7 @@ export function classifyQuestionIntent(
 
   // 9. Coding / Implementation Request Check
   const isCodingRequest = 
-    /\b(write\s+code|implement\s+a\b|write\s+a\s+function|write\s+a\s+class|code\s+example|code\s+snippet|how\s+to\s+code)\b/i.test(qLower);
+    /\b(write\s+(?:a\s+|an\s+|the\s+)?(?:code|program|function|script|algorithm|solution|class|method)|write\s+code\b|implement\s+(?:a\s+|an\s+)?|code\s+(?:for|a|an)|solve\b|create\s+(?:a\s+|an\s+)?(?:function|program|solution)|how\s+to\s+code|code\s+example|code\s+snippet|leap\s*year|palindrome|fibonacci|two\s*sum)\b/i.test(qLower);
 
   if (isCodingRequest) {
     return {

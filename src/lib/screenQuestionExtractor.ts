@@ -379,7 +379,7 @@ function segmentQuestionBlocks(rawLines: string[]): {
   const numericStartRegex = /^(\d+)\s*[.)]\s+\S/;
   const subStepOrOptionRegex = /^(?:\(?[a-e]\)|[a-e][.)]|[ivx]+\)|Example\s*\d*|Step\s*\d+|Case\s*\d+|Input\s*\d*|Output\s*\d*|Rule\s*\d+|Approach\s*\d+|Constraint)/i;
   const numericMcqOptionRegex = /^\(?[1-4]\)\s+\S/;
-  const subListHeaderRegex = /\b(?:input\s+format|output\s+format|sample\s+input|sample\s+output|function\s+description|constraints?|lines of input|lines of output|provide:|requirements?:|subparts?:)\b|^(?:follow[- ]?up|notes?|hints?|rules?|requirements?|steps?|instructions?|specification|explanation|your\s+task|format)\b|:\s*$/i;
+  const subListHeaderRegex = /\b(?:input\s+format|output\s+format|sample\s+input|sample\s+output|function\s+description|constraints?|lines of input|lines of output|provide:|requirements?:|subparts?:|stdin|stdout|in\s+this\s+challenge)\b|^(?:follow[- ]?up|notes?|hints?|rules?|requirements?|steps?|instructions?|specification|explanation|your\s+task|format)\b|:\s*$/i;
 
   let inSubListSection = false;
   let blankStreak = 0;
@@ -415,7 +415,8 @@ function segmentQuestionBlocks(rawLines: string[]): {
         continue;
       }
       const parsedNum = parseInt(numMatch[1], 10);
-      const isFormatOrStepLine = /\b(?:(?:the|on\s+the)\s+(?:first|second|third|fourth|next|last)\s+line|line\s+contains|print\s+\w+:|followed\s+by\s+the\s+unaltered)\b/i.test(t);
+      const isFormatOrStepLine =
+        /\b(?:(?:the|on\s+the)\s+(?:first|second|third|fourth|fifth|next|last)\s+line|line\s+contains|print\s+\w+:?|followed\s+by|unaltered|read\s+from\s+stdin|stdin|stdout|integer|double|string|tokens?|buffer|sample\s+(?:input|output)|return\s+|where\s+|each\s+|for\s+each\s+|output\s+format|input\s+format|constraints?)\b/i.test(t);
       const isShortRequirementBullet = t.length < 38 && !/[?]$/.test(t);
 
       if (!isFormatOrStepLine && !(numericIndices.length > 0 && isShortRequirementBullet)) {
@@ -432,7 +433,7 @@ function segmentQuestionBlocks(rawLines: string[]): {
   } else if (
     numericIndices.length >= 2 &&
     numericIndices[0].num <= 1 &&
-    !/\b(?:input\s+format|output\s+format|sample\s+input|sample\s+output|function\s+description)\b/i.test(fullText)
+    !/\b(?:input\s+format|output\s+format|sample\s+input|sample\s+output|function\s+description|stdin|stdout|in\s+this\s+challenge|in\s+this\s+problem|portion\s+of\s+the\s+code)\b/i.test(fullText)
   ) {
     // Only split on bare "1. ... / 2. ..." if there is NO main problem prose before "1."
     // and the numbered items actually look like independent questions (not spec lists).
@@ -447,9 +448,11 @@ function segmentQuestionBlocks(rawLines: string[]): {
       });
       const independentQuestionStems = tentativeBlocks.filter((blk) => {
         const firstLine = (blk.split(/\r?\n/)[0] || '').replace(/^\d+\s*[.)]\s*/, '').trim();
+        const isSpecLine = /\b(?:(?:the|on\s+the)\s+(?:first|second|third|fourth|next|last)\s+line|line\s+contains|print\s+\w+:?|followed\s+by|read\s+from\s+stdin|stdin|stdout|integer|double|string)\b/i.test(firstLine);
         return (
-          blk.includes('?') ||
-          /^(?:given|find|calculate|compute|determine|write|implement|design|what|why|how|which|explain|compare|consider|you\s+are\s+given|a\s+\w+\s+of)\b/i.test(firstLine)
+          !isSpecLine &&
+          (blk.includes('?') ||
+            /^(?:given\s+(?:an?|two|three|\d+)|find\s+the|calculate\s+the|compute\s+the|determine\s+the|what\s+is|why\s+does|how\s+(?:to|do|can)|which\s+of\s+the\s+following|explain\s+how|compare\s+and)\b/i.test(firstLine))
         );
       });
       if (independentQuestionStems.length >= 2) {
@@ -540,7 +543,7 @@ export function classifyScreenQuestionType(text: string): ScreenQuestionType {
 
   // 2. Check coding / algorithmic problem (broad coverage for LeetCode/HackerRank/OA coding questions)
   if (
-    /\b(given an? (?:integer|string|array|list|matrix|tree|graph|linked list|2d|binary)|write a (?:function|program|method|class|algorithm)|implement (?:a |an |the )?(?:function|method|class|algorithm|solution)|return (?:the )?(?:indices|maximum|minimum|true|false|number of|length of|list of|array of|sum of)|nums\s*=|target\s*=|time complexity|space complexity|constraints?:|sample input|sample output|standard input|input format|output format|test cases?|class Solution|def \w+\(|public (?:static )?(?:int|boolean|string|void|List)|vector<|O\([n1log\s*^+]+\))/i.test(text)
+    /\b(given an? (?:integer|string|array|list|matrix|tree|graph|linked list|2d|binary)|write a (?:function|program|method|class|algorithm|code)|implement (?:a |an |the )?(?:function|method|class|algorithm|solution)|return (?:the )?(?:indices|maximum|minimum|true|false|number of|length of|list of|array of|sum of)|nums\s*=|target\s*=|time complexity|space complexity|constraints?:|sample input|sample output|standard input|standard output|stdin|stdout|input format|output format|test cases?|class Solution|public class|def \w+\(|public (?:static )?(?:int|boolean|string|void|List)|vector<|O\([n1log\s*^+]+\)|Scanner|System\.out\.println|read an? (?:integer|double|string)|print String:|in this challenge|portion of the code is provided)/i.test(text)
   ) {
     return 'coding';
   }
@@ -565,14 +568,18 @@ export function classifyScreenQuestionType(text: string): ScreenQuestionType {
 }
 
 export function detectProgrammingLanguage(text: string, defaultLanguage?: string): string | undefined {
-  if (/\bjava\b(?!script)/i.test(text) || /\bpublic\s+(?:class|int|boolean|String|List|void)\b/.test(text)) {
+  if (
+    /\bjava\b(?!script)/i.test(text) ||
+    /\bpublic\s+(?:class|static|int|boolean|String|List|void)\b/.test(text) ||
+    /\b(?:Scanner|System\.out\.println|System\.out\.print|nextInt|nextLine|nextDouble)\b/.test(text)
+  ) {
     return 'Java';
   }
-  if (/\bpython\b/i.test(text) || /\bdef\s+\w+\s*\(/.test(text) || /\blist\[int\]\b/.test(text)) {
+  if (/\bpython\b/i.test(text) || /\bdef\s+\w+\s*\(/.test(text) || /\blist\[int\]\b/.test(text) || /\bprint\s*\(/.test(text)) {
     return 'Python';
   }
   if (/\btypescript\b/i.test(text)) return 'TypeScript';
-  if (/\bjavascript\b/i.test(text) || /\bfunction\s+\w+\s*\(/.test(text)) return 'JavaScript';
+  if (/\bjavascript\b/i.test(text) || /\bfunction\s+\w+\s*\(/.test(text) || /\bconsole\.log\b/.test(text)) return 'JavaScript';
   if (/\bc\+\+\b|\bvector<\s*int\s*>|#include\s*</i.test(text)) return 'C++';
   if (/\bgolang\b|\bfunc\s+\w+\s*\(/i.test(text)) return 'Go';
   if (/\bsql\b|\bSELECT\b.+\bFROM\b/i.test(text)) return 'SQL';
@@ -1078,13 +1085,25 @@ export function combineScreenCaptures(
     defaultLanguage
   });
 
+  const qType = starterCodePresent
+    ? 'coding'
+    : (fullAnalysis.selectedCandidate?.questionType || classifyScreenQuestionType(combinedText));
+  const lang = qType === 'coding' ? detectProgrammingLanguage(combinedText, defaultLanguage) : undefined;
+  const shortTitle = fullAnalysis.selectedCandidate?.shortTitle || deriveShortTitle(combinedText, qType);
+  const clip = detectClipping(combinedText, qType, 90);
+  const visual = detectVisualDependency(combinedText);
+
   // Multiple captures default to being portions of ONE scrolled problem (statement + constraints/examples + starter code).
+  // Coding problems with multiple captures are ALWAYS combined into one solution context without blocking generation.
   // Only split into multiple independent questions if distinct captures contain clearly separate full problems
-  // (e.g. "1. Two Sum ..." AND "2. Reverse Linked List ..."), NOT scrolled continuations like Follow-up / Constraints / Examples.
+  // (e.g. explicit "Question 1: ..." and "Question 2: ..."), NEVER for continuations, format lists, or coding problem fragments.
   let requiresSelection = false;
   let candidates: ExtractedScreenQuestion[] = [];
 
-  if (nonEmpty.length === 1) {
+  if (qType === 'coding' || starterCodePresent) {
+    requiresSelection = false;
+    candidates = [];
+  } else if (nonEmpty.length === 1) {
     requiresSelection = fullAnalysis.requiresSelection;
     candidates = fullAnalysis.candidates;
   } else {
@@ -1095,14 +1114,19 @@ export function combineScreenCaptures(
       const isScrolledContinuation =
         /^(?:Constraints?:|Example\s*\d*:|Input:|Output:|Explanation:|Follow[- ]?up:|Note:|Hints?:|Your task:|Subtask|Sample\s+(?:Input|Output)|You may assume|You may not|Return\s)/i.test(
           cleaned
-        ) || (classifyScreenQuestionType(cleaned) === 'coding' && !/^(?:Problem|Question|Q)\s*#?\s*\d+/i.test(cleaned) && independentStems.length > 0 && !/^\d+\.\s+[A-Z]/.test(cleaned));
+        ) ||
+        /\b(?:input\s+format|output\s+format|stdin|stdout|read\s+an?\s+(?:integer|double|string))\b/i.test(cleaned) ||
+        (classifyScreenQuestionType(cleaned) === 'coding' && !/^(?:Problem|Question|Q)\s*#?\s*\d+/i.test(cleaned) && independentStems.length > 0 && !/^\d+\.\s+[A-Z]/.test(cleaned));
 
       if (isScrolledContinuation) continue;
 
       const single = extractScreenQuestions({ rawText: cleaned, defaultLanguage });
       for (const cand of single.candidates) {
+        const isBulletOrSpec =
+          /^(?:\d+\s*[.)]\s+)?(?:(?:on\s+the\s+|the\s+)?(?:first|second|third|fourth|next|last)\s+line|line\s+contains|print\s+\w+|followed\s+by|read\s+from\s+stdin|stdin|stdout|input\s+format|output\s+format|constraints?|example|sample|note:|hint:)/i.test(cand.fullText);
         const looksStandaloneProblem =
-          (cand.fullText.includes('?') || /^(?:\d+\.|Q\d+|Problem\s+\d+)/i.test(cand.fullText)) &&
+          !isBulletOrSpec &&
+          /^(?:Q(?:uestion)?\s*#?\s*\d+|Problem\s*#?\s*\d+)\s*(?:[.:)—-]|\s)/i.test(cand.fullText) &&
           cand.fullText.length >= 28;
         if (looksStandaloneProblem) {
           independentStems.push({ ...cand, id: `${item.id}_${cand.id}` });
@@ -1119,14 +1143,6 @@ export function combineScreenCaptures(
       }
     }
   }
-
-  const qType = starterCodePresent
-    ? 'coding'
-    : (fullAnalysis.selectedCandidate?.questionType || classifyScreenQuestionType(combinedText));
-  const lang = qType === 'coding' ? detectProgrammingLanguage(combinedText, defaultLanguage) : undefined;
-  const shortTitle = fullAnalysis.selectedCandidate?.shortTitle || deriveShortTitle(combinedText, qType);
-  const clip = detectClipping(combinedText, qType, 90);
-  const visual = detectVisualDependency(combinedText);
 
   if (clip.isClipped && clip.reason) {
     warnings.push(clip.reason);

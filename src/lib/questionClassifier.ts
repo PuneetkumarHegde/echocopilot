@@ -110,7 +110,7 @@ const FOLLOW_UP_REGEX = /^(why\??|why\s+is\s+that\??|why\s+so\??|how\s+so\??|wha
 const QUESTION_STARTERS_REGEX = /^(what|why|how|when|where|which|who|whom|whose|explain|describe|define|implement|design|write\s+a|write\s+code|compare|differentiate|walk\s+me\s+through|solve|tell\s+me\s+about|can\s+you|could\s+you|would\s+you|is\s+it|are\s+there|does|do\s+you|have\s+you|should\s+we|will\s+this|give\s+an\s+example|calculate|compute|derive|evaluate|state|find|analyze|discuss|outline|summarize|determine|estimate|demonstrate|illustrate|clarify|provide)\b/i;
 
 // Transitional scenario preambles that introduce context before a question
-export const SCENARIO_PREAMBLE_REGEX = /^(?:considering\s+(?:all\s+)?(?:of\s+)?(?:these|the|this|our|the\s+above)\s+(?:requirements|scenario|context|points|constraints|architecture)|given\s+this\s+(?:scenario|architecture|problem|context|setup)|in\s+this\s+scenario|based\s+on\s+this|with\s+that\s+in\s+mind|so\b),?\s*/i;
+export const SCENARIO_PREAMBLE_REGEX = /^(?:considering\s+(?:all\s+)?(?:of\s+)?(?:these|the|this|our|the\s+above)\s+(?:requirements|scenario|context|points|constraints|architecture)|given\s+this\s+(?:scenario|architecture|problem|context|setup)|in\s+this\s+scenario|based\s+on\s+this|with\s+that\s+in\s+mind|for\s+example|for\s+instance|now\s+let's|let's\s+(?:move\s+to|discuss|look\s+at|do|try|write)|so\b|okay\b|alright\b|suppose\s+you|assume\s+that),?\s*/i;
 
 // Conversational and interrogative question patterns anywhere in a sentence or clause
 export const INTERROGATIVE_PATTERNS = [
@@ -118,7 +118,12 @@ export const INTERROGATIVE_PATTERNS = [
   /^(can\s+you|could\s+you|would\s+you|will\s+you|do\s+you|have\s+you|are\s+there|is\s+there|is\s+it|should\s+we|does)\b/i,
   /\b(how\s+would\s+you|what\s+would\s+be\s+your|what\s+is\s+your\s+approach|how\s+do\s+you\s+handle|how\s+to\s+handle|how\s+should\s+we|which\s+one\s+would\s+you|can\s+you\s+explain|could\s+you\s+explain|can\s+you\s+describe)\b/i,
   /\b(explain\b|describe\b|walk\s+me\s+through\b|tell\s+me\s+about\b|differentiate\b)/i,
-  /\b(difference\s+between|differences\s+between|compare|vs|versus|trade-?offs?\s+between)\b/i
+  /\b(difference\s+between|differences\s+between|compare|vs|versus|trade-?offs?\s+between)\b/i,
+  // Imperative coding directives and problem-solving instructions:
+  /\b(?:write\s+(?:a\s+|an\s+|the\s+)?(?:code|program|function|script|algorithm|solution|query|class|method)|write\s+code\b|code\s+(?:for|a|an|the)|implement\b|solve\b|create\s+(?:a\s+|an\s+)?(?:function|program|solution|class)|design\s+(?:a\s+|an\s+)?(?:system|class|function|algorithm)|build\s+(?:a\s+|an\s+)?(?:function|program))\b/i,
+  /\b(?:check\s+(?:if|whether)|determine\s+(?:if|whether)|find\s+(?:the\s+|all\s+)?(?:first|duplicate|missing|maximum|minimum|kth|longest|shortest|sum|indices|index)|calculate\s+(?:the\s+)?|compute\s+(?:the\s+)?|given\s+(?:an?\s+)?(?:array|string|integer|number|matrix|linked\s*list|tree|graph|input|year|nums|arr))\b/i,
+  /\b(?:show\s+me\s+how\s+to|demonstrate\s+how\s+to|how\s+to\s+write|how\s+to\s+code|how\s+to\s+implement)\b/i,
+  /\b(?:leap\s*year|fibonacci|factorial|palindrome|two\s*sum|valid\s*parentheses|anagram)\b/i
 ];
 
 // Core Technical & Engineering Interview Keywords
@@ -130,6 +135,7 @@ const TECHNICAL_TOPICS = [
   'var', 'let', 'const', 'process', 'thread', 'deadlock', 'concurrency', 'mutex',
   'semaphore', 'b-tree', 'lsm tree', 'indexing', 'hash map', 'hash table',
   'binary search', 'two sum', 'dynamic programming', 'recursion', 'bfs', 'dfs',
+  'leap year', 'palindrome', 'fibonacci', 'valid parentheses', 'anagram',
   'system design', 'rate limiter', 'microservices', 'load balancer', 'cache',
   'redis', 'kafka', 'database', 'acid', 'cap theorem', 'sharding', 'replication',
   'garbage collection', 'memory leak', 'solid principles', 'rest api', 'graphql',
@@ -1175,6 +1181,18 @@ export class ConversationContextTracker {
         parentQuestion: parent.question,
         parentConcept,
         category: isComparison ? 'DIFFERENCE' : 'FOLLOW_UP'
+      };
+    }
+
+    // Extract core question vs background context from long multi-sentence speech monologues
+    const extracted = extractQuestionAndContext(query);
+    if (extracted.hasQuestion && extracted.context && extracted.primaryQuestion && extracted.context.trim() !== extracted.primaryQuestion.trim()) {
+      const enrichedPrompt = `[Interviewer Context & Constraints: ${extracted.context}]\n[Core Question / Task: ${extracted.primaryQuestion}]\nProvide a direct, complete interview answer addressing the core question while respecting the stated context and constraints.`;
+      return {
+        enrichedPrompt,
+        resolvedQuery: extracted.primaryQuestion,
+        isFollowUp: false,
+        category: extracted.category
       };
     }
 

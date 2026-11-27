@@ -221,10 +221,10 @@ export const ScreenCapturePanel: React.FC<ScreenCapturePanelProps> = ({
                 ? 'Generating…'
                 : screenTask.answer
                   ? captureCount > 1
-                    ? `Regenerate Answer (${captureCount})`
+                    ? `Regenerate Answer (${captureCount} Combined)`
                     : 'Regenerate Answer'
                   : captureCount > 1
-                    ? `Generate Answer (${captureCount})`
+                    ? `Generate Answer (${captureCount} Combined)`
                     : 'Generate Answer'}
             </span>
           </button>
@@ -300,9 +300,12 @@ export const ScreenCapturePanel: React.FC<ScreenCapturePanelProps> = ({
         </div>
       )}
 
-      {/* Optional Instruction / Language Bar (shown once >= 1 capture exists) */}
+      {/* Prompt / Language Specification Bar */}
       {captureCount > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap bg-zinc-950/60 border border-white/10 rounded-md px-2 py-1">
+        <div className="flex items-center gap-1.5 flex-wrap bg-zinc-950/70 border border-indigo-500/30 rounded-md px-2.5 py-1.5 shadow-inner">
+          <span className="text-[10px] font-semibold text-indigo-300 shrink-0 flex items-center gap-1">
+            Prompt / Lang:
+          </span>
           <input
             type="text"
             value={instructionDraft}
@@ -314,18 +317,29 @@ export const ScreenCapturePanel: React.FC<ScreenCapturePanelProps> = ({
               }
             }}
             disabled={isGenerating}
-            placeholder='Optional prompt: e.g. "Solve using Java", "Solve in Python", "Explain time complexity"...'
-            className="flex-1 min-w-[180px] bg-transparent text-[10.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50"
+            placeholder='e.g. "Solve this question using Java", "Solve in Python", "Optimal C++ code"...'
+            className="flex-1 min-w-[200px] bg-zinc-900/60 border border-white/10 rounded px-2 py-0.5 text-[10.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-400 disabled:opacity-50"
           />
           <div className="flex items-center gap-1 shrink-0">
-            {(['Java', 'Python', 'C++', 'JavaScript'] as const).map((lang) => (
+            {(['Java', 'Python', 'C++', 'JavaScript', 'SQL'] as const).map((lang) => (
               <button
                 key={lang}
                 type="button"
                 disabled={isGenerating}
-                onClick={() => setInstructionDraft(`Solve this question using ${lang}`)}
-                className="px-1.5 py-0.5 rounded bg-zinc-800/80 hover:bg-indigo-500/30 border border-white/10 text-[9px] text-zinc-300 hover:text-indigo-200 cursor-pointer disabled:opacity-45"
-                title={`Set instruction: Solve this question using ${lang}`}
+                onClick={() => {
+                  const prefix = instructionDraft.trim();
+                  if (!prefix) {
+                    setInstructionDraft(`Solve this question using ${lang}`);
+                  } else if (!new RegExp(`\\b${lang}\\b`, 'i').test(prefix)) {
+                    setInstructionDraft(`${prefix} in ${lang}`);
+                  }
+                }}
+                className={`px-1.5 py-0.5 rounded border text-[9px] cursor-pointer disabled:opacity-45 transition-colors ${
+                  instructionDraft.toLowerCase().includes(lang.toLowerCase())
+                    ? 'bg-indigo-500/40 border-indigo-400 text-indigo-100 font-bold'
+                    : 'bg-zinc-800/80 hover:bg-indigo-500/30 border-white/10 text-zinc-300 hover:text-indigo-200'
+                }`}
+                title={`Set instruction to solve using ${lang}`}
               >
                 {lang}
               </button>
@@ -497,16 +511,26 @@ export const ScreenCapturePanel: React.FC<ScreenCapturePanelProps> = ({
       {/* Multiple Independent Questions Selection Prompt */}
       {screenTask.requiresSelection && screenTask.candidates.length >= 2 && (
         <div className="space-y-1 bg-zinc-950/75 border border-indigo-400/35 rounded p-2">
-          <div className="flex items-center justify-between text-[10px] text-indigo-200 font-semibold">
-            <span>Captures contain multiple independent questions — select which to solve:</span>
-            <button
-              type="button"
-              onClick={onAnswerAllScreenQuestions}
-              disabled={isGenerating}
-              className="px-2 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 hover:bg-indigo-500/35 text-[9px] cursor-pointer disabled:opacity-40"
-            >
-              Answer All Separately
-            </button>
+          <div className="flex items-center justify-between text-[10px] text-indigo-200 font-semibold gap-2">
+            <span>Captures contain multiple questions:</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onGenerateAnswer(instructionDraft.trim() || undefined)}
+                disabled={isGenerating}
+                className="px-2 py-0.5 rounded bg-emerald-500/30 border border-emerald-400 text-emerald-100 hover:bg-emerald-500/40 text-[9px] font-bold cursor-pointer disabled:opacity-40"
+              >
+                Solve All Combined
+              </button>
+              <button
+                type="button"
+                onClick={onAnswerAllScreenQuestions}
+                disabled={isGenerating}
+                className="px-2 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 hover:bg-indigo-500/35 text-[9px] cursor-pointer disabled:opacity-40"
+              >
+                Answer All Separately
+              </button>
+            </div>
           </div>
           <div className="max-h-24 overflow-y-auto space-y-1">
             {screenTask.candidates.map((cand, idx) => (

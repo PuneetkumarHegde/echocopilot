@@ -3327,12 +3327,92 @@ The rate of photosynthesis follows Blackman's Principle of Limiting Factors:
     };
   }
 
+  // -----------------------------------------------------------------
+  // Leap Year Algorithm & Coding Question
+  // -----------------------------------------------------------------
+  if (qLower.includes('leap year') || qLower.includes('leapyear')) {
+    const spokenScript = 'To check if a year is a leap year, a year must be evenly divisible by 4, except for end-of-century years which must also be divisible by 400. In other words, if the year is divisible by 400, it is a leap year; if it is divisible by 100 but not 400, like 1900, it is not a leap year; otherwise, if it is divisible by 4, it is a leap year. This runs in O(1) constant time and space with simple modulo arithmetic.';
+
+    const summary = `### 1. Leap Year Rules & Gregorian Algorithm
+In the Gregorian calendar, leap years synchronize our calendar year with the astronomical solar year (approximately 365.2422 days). A year is a leap year if and only if it satisfies the following logic:
+
+1. **Rule 1 (Base Rule):** The year must be evenly divisible by **4** (\`year % 4 == 0\`).
+2. **Rule 2 (Century Exception):** If the year is divisible by **100** (\`year % 100 == 0\`), it is **NOT** a leap year, **UNLESS**:
+3. **Rule 3 (400-Year Quadricentennial Exception):** The year is also evenly divisible by **400** (\`year % 400 == 0\`).
+
+#### Test Case Truth Table:
+| Year | \`year % 4 == 0\` | \`year % 100 == 0\` | \`year % 400 == 0\` | Is Leap Year? | Reason |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **2024** | True | False | False | **Yes (True)** | Divisible by 4 and not a century year |
+| **2000** | True | True | True | **Yes (True)** | Divisible by 400 (Quadricentennial rule) |
+| **1900** | True | True | False | **No (False)** | Century year divisible by 100 but not 400 |
+| **2023** | False | False | False | **No (False)** | Not divisible by 4 |
+
+---
+
+### 2. Time & Space Complexity
+- **Time Complexity:** $O(1)$ — single constant-time boolean expression evaluated in nanoseconds.
+- **Space Complexity:** $O(1)$ — zero auxiliary memory overhead.`;
+
+    const code = `public class LeapYear {
+    /**
+     * Determines whether a given year is a leap year.
+     * @param year the 4-digit calendar year
+     * @return true if leap year, false otherwise
+     */
+    public static boolean isLeapYear(int year) {
+        // Standard condition: divisible by 400 OR (divisible by 4 and not divisible by 100)
+        return (year % 400 == 0) || (year % 4 == 0 && year % 100 != 0);
+    }
+
+    public static void main(String[] args) {
+        int[] testYears = { 2000, 2024, 1900, 2023 };
+
+        for (int y : testYears) {
+            System.out.println(y + " is leap year? -> " + isLeapYear(y));
+        }
+    }
+}
+/* Expected Output:
+2000 is leap year? -> true
+2024 is leap year? -> true
+1900 is leap year? -> false
+2023 is leap year? -> false
+*/`;
+
+    return {
+      id,
+      question: prompt,
+      mode: 'general',
+      directAnswer: spokenScript,
+      summary,
+      spokenScript,
+      bullets: [
+        'Divisible by 400: Always a leap year (e.g. 2000, 2400).',
+        'Divisible by 100 but not 400: Not a leap year (e.g. 1900, 2100).',
+        'Divisible by 4 and not 100: Leap year (e.g. 2024, 2028).',
+        'Complexity: O(1) constant time, O(1) auxiliary space.'
+      ],
+      codeSnippet: {
+        language: 'java',
+        code,
+        explanation: 'Uses concise short-circuit evaluation: (year % 400 == 0) || (year % 4 == 0 && year % 100 != 0).',
+        timeComplexity: 'O(1)',
+        spaceComplexity: 'O(1)'
+      },
+      complexity: { time: 'O(1)', space: 'O(1)' },
+      timestamp: Date.now()
+    };
+  }
+
   return null;
 }
 
 export function hasDeterministicTechnicalAnswer(prompt: string): boolean {
   const q = prompt.toLowerCase();
   return (
+    q.includes('leap year') ||
+    q.includes('leapyear') ||
     q.includes('stemming') ||
     q.includes('stemmer') ||
     q.includes('sentiment analysis') ||

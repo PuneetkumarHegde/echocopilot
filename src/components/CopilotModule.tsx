@@ -756,9 +756,9 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
     micPcmRecorderRef.current = startPcmStreamRecorder({
       stream: micStream,
       source: 'mic',
-      silenceThresholdMs: 480,
-      preRollMs: 250,
-      minUtteranceDurationSec: 0.30,
+      silenceThresholdMs: 700,
+      preRollMs: 300,
+      minUtteranceDurationSec: 0.35,
       onAudioLevel: (level) => {
         setMicAudioLevel(level);
         if (level > 2) setIsMicReceivingAudio(true);
@@ -987,9 +987,9 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
       tabPcmRecorderRef.current = startPcmStreamRecorder({
         stream,
         source: 'meeting',
-        silenceThresholdMs: 480,
-        preRollMs: 250,
-        minUtteranceDurationSec: 0.30,
+        silenceThresholdMs: 700,
+        preRollMs: 300,
+        minUtteranceDurationSec: 0.35,
         onAudioLevel: (level) => {
           setTabAudioLevel(level);
           if (level > 2) setIsTabReceivingAudio(true);
@@ -1142,32 +1142,49 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
     if (!baseSpeech && source !== 'manual' && transcriptRef.current.length > 0) {
       const last = transcriptRef.current[transcriptRef.current.length - 1];
       if (last && last.speaker === speaker && (Date.now() - last.timestamp) < 20000) {
-        // Can extend if last turn did not trigger an answer, or was not a complete ready question
         const lastReadiness = isQuestionReadyForAnswer(last.text);
-        if (!last.triggeredAnswer || !lastReadiness.isReady) {
-          const lowerTrimmed = trimmed.toLowerCase();
-          const candidateMerge = mergeSpeechFragments(last.text, trimmed);
-          const candidateReady = isQuestionReadyForAnswer(candidateMerge).isReady;
+        const lowerTrimmed = trimmed.toLowerCase();
+        const candidateMerge = mergeSpeechFragments(last.text, trimmed);
+        const candidateReady = isQuestionReadyForAnswer(candidateMerge).isReady;
 
-          const isContinuation = (
-            lowerTrimmed.startsWith('between') ||
-            lowerTrimmed.startsWith('and') ||
-            lowerTrimmed.startsWith('or') ||
-            lowerTrimmed.startsWith('to') ||
-            lowerTrimmed.startsWith('with') ||
-            lowerTrimmed.startsWith('vs') ||
-            lowerTrimmed.startsWith('versus') ||
-            lowerTrimmed.startsWith('for') ||
-            (/\b(difference|differences|differ|distinguish)\b/i.test(last.text) && hasValidComparisonSubjects(`between ${trimmed}`)) ||
-            candidateReady ||
-            !last.triggeredAnswer
-          );
+        const isElaboration = (
+          lowerTrimmed.startsWith('between') ||
+          lowerTrimmed.startsWith('and') ||
+          lowerTrimmed.startsWith('or') ||
+          lowerTrimmed.startsWith('to') ||
+          lowerTrimmed.startsWith('with') ||
+          lowerTrimmed.startsWith('vs') ||
+          lowerTrimmed.startsWith('versus') ||
+          lowerTrimmed.startsWith('for') ||
+          lowerTrimmed.startsWith('also') ||
+          lowerTrimmed.startsWith('make sure') ||
+          lowerTrimmed.startsWith('handle') ||
+          lowerTrimmed.startsWith('handling') ||
+          lowerTrimmed.startsWith('consider') ||
+          lowerTrimmed.startsWith('considering') ||
+          lowerTrimmed.startsWith('in java') ||
+          lowerTrimmed.startsWith('in python') ||
+          lowerTrimmed.startsWith('in c++') ||
+          lowerTrimmed.startsWith('using') ||
+          lowerTrimmed.startsWith('such as') ||
+          lowerTrimmed.startsWith('like') ||
+          lowerTrimmed.startsWith('example') ||
+          lowerTrimmed.startsWith('giving') ||
+          lowerTrimmed.startsWith('include') ||
+          lowerTrimmed.startsWith('including') ||
+          (/\b(difference|differences|differ|distinguish)\b/i.test(last.text) && hasValidComparisonSubjects(`between ${trimmed}`))
+        );
 
-          if (isContinuation) {
-            baseSpeech = last.text;
-            baseRaw = last.rawText || last.text;
-            extendingTurnId = last.id;
-          }
+        // Can extend if last turn was not answered, or wasn't ready, or incoming chunk elaborates/adds constraints within 12s
+        const canExtend = !last.triggeredAnswer || 
+                          !lastReadiness.isReady || 
+                          (isElaboration && (Date.now() - last.timestamp) < 12000) ||
+                          (!isNewIndependentQuestion(trimmed, last.text) && (Date.now() - last.timestamp) < 6000);
+
+        if (canExtend) {
+          baseSpeech = last.text;
+          baseRaw = last.rawText || last.text;
+          extendingTurnId = last.id;
         }
       }
     }
@@ -2695,34 +2712,21 @@ export const CopilotModule: React.FC<CopilotModuleProps> = ({
     const resolvedLanguage = trimmedInstruction
       ? detectProgrammingLanguage(trimmedInstruction, combined.programmingLanguage || cfg.interviewLanguage)
       : combined.programmingLanguage;
+    const isExplicitCodingInstruction =
+      Boolean(trimmedInstruction) &&
+      /\b(code|coding|program|implement|solve|solution|function|algorithm|method|class|java|python|c\+\+|javascript|typescript|golang|sql|stdin|stdout)\b/i.test(trimmedInstruction);
     const resolvedQuestionType =
-      resolvedLanguage && resolvedLanguage !== combined.programmingLanguage
+      isExplicitCodingInstruction || (resolvedLanguage && resolvedLanguage !== combined.programmingLanguage) || combined.questionType === 'coding'
         ? 'coding'
         : combined.questionType;
 
-    if (!usesVisionImages && combined.requiresSelection && combined.candidates.length >= 2) {
-      screenGenerateBusyRef.current = false;
-      setScreenTask((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: 'selecting',
-              shortTitle: `${combined.candidates.length} independent questions`,
-              rawExtractedText: combined.combinedText,
-              candidates: combined.candidates,
-              requiresSelection: true,
-              warnings: combined.warnings,
-              conflicts: combined.conflicts
-            }
-          : prev
-      );
-      return;
-    }
-
+    // When Generate Answer is invoked (by button click or Enter in prompt bar), always generate for the
+    // unified problem context rather than halting in a selection prompt.
     setScreenTask((prev) =>
       prev
         ? {
             ...prev,
+            requiresSelection: false,
             rawExtractedText: combined.combinedText,
             warnings: combined.warnings,
             conflicts: combined.conflicts
